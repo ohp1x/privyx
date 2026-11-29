@@ -185,7 +185,16 @@ def _show_running(plan: LaunchPlan) -> None:
     click.echo(f"Privyx proxy → {redact(plan.route, 'url')}", err=True)
     click.echo(f"Running: {shlex.join(redact_argv([plan.command, *plan.argv]))}", err=True)
     click.echo(f"  {', '.join(plan.env_vars)} = {plan.base_url}", err=True)
+    source = plan.sources.get("provider.type", "defaults")
+    click.echo(f"  provider {_provider_label(plan)} [{source}]", err=True)
     _set_terminal_title(plan.profile)
+
+
+def _provider_label(plan: LaunchPlan) -> str:
+    """The provider in use: its name, with its type when the name says more than the type."""
+    if plan.provider_name and plan.provider_name != plan.provider:
+        return f"{plan.provider_name} ({plan.provider})"
+    return plan.provider
 
 
 def _show_plan(plan: LaunchPlan) -> None:
@@ -196,7 +205,7 @@ def _show_plan(plan: LaunchPlan) -> None:
     click.echo(f"Command: {shlex.join(redact_argv([plan.command, *plan.argv]))}")
     click.echo(f"Type: {plan.target.type}")
     click.echo(f"Proxy: {plan.base_url} ({plan.proxy_mode})")
-    click.echo(f"Provider: {plan.provider} [{sources.get('provider.type', 'defaults')}]")
+    click.echo(f"Provider: {_provider_label(plan)} [{sources.get('provider.type', 'defaults')}]")
     click.echo(f"Upstream: {redact(plan.upstream, 'upstream_url')} [{sources['run.upstream']}]")
     if plan.native_endpoint:
         endpoint = plan.native_endpoint
@@ -240,7 +249,11 @@ def _plan_json(
         "command": plan.command,
         "argv": redact_argv([plan.command, *plan.argv])[1:],
         "proxy": {"url": plan.base_url, "mode": plan.proxy_mode},
-        "provider": {"name": plan.provider, "source": sources.get("provider.type", "defaults")},
+        "provider": {
+            "name": plan.provider_name,
+            "type": plan.provider,
+            "source": sources.get("provider.type", "defaults"),
+        },
         "upstream": {
             "url": redact(plan.upstream, "upstream_url"),
             "source": sources["run.upstream"],

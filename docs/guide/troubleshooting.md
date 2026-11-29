@@ -135,6 +135,20 @@ An embeddings or legacy completions request that sends token ids instead of
 text is refused the same way, since Privyx cannot scan ids. LangChain's
 `OpenAIEmbeddings` does that by default; pass `check_embedding_ctx_length=False`.
 
+## A launch through `privyx run` gets 401
+
+- A provider written in the config, the environment, or a flag serves every
+  agent profile, so an agent with its own login reaches that provider. Run
+  `privyx run --dry-run claude`: its `Provider:` line names the provider, where
+  it was written, and its `Upstream:` line the URL.
+- A warning says a key is not sent: the profile uses another provider than the
+  one that holds the key. Select that provider with `provider` or
+  `PRIVYX_PROVIDER`, or give the key to the provider the profile uses.
+- A launch refused with "speaks the anthropic API" (or openai, or google) would
+  send that agent's requests to another vendor's host. Set
+  `agents.<name>.provider` to the vendor its API belongs to, or give the
+  provider its own `base_url`.
+
 ## The provider answers 401
 
 - The client has no key and Privyx holds none. In transparent mode Privyx

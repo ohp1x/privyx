@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -38,7 +39,9 @@ def test_a_named_provider_is_selected_with_its_own_key(tmp_path: Path) -> None:
         assert (settings.provider.type, resolve_base_url(settings)) == ("anthropic", ROUTER)
         assert resolve_api_key(settings) == KEY
         check_credential(settings)  # its own origin
-    assert resolve_api_key(load_config(config, agent="claude")) is None  # anthropic's own
+    # A provider written at the top replaces the built-in profile's: claude uses work too.
+    claude = load_config(config, agent="claude")
+    assert (resolve_base_url(claude), resolve_api_key(claude)) == (ROUTER, KEY)
 
 
 def test_an_unknown_provider_is_an_error_with_a_suggestion(tmp_path: Path) -> None:
@@ -101,15 +104,25 @@ def test_the_environment_key_goes_to_the_environment_url_only(
 
 @pytest.mark.parametrize("agent", ["grok", "ollama"])
 @pytest.mark.parametrize(
-    "variable", ["PRIVYX_API_KEY", "PRIVYX_OPENAI_API_KEY", "PRIVYX_ANTHROPIC_API_KEY"]
+    ("variable", "sent"),
+    [
+        # The top's choice serves every profile: openai's key goes to openai's host, and
+        # the key of another provider goes nowhere.
+        ("PRIVYX_API_KEY", True),
+        ("PRIVYX_OPENAI_API_KEY", True),
+        ("PRIVYX_ANTHROPIC_API_KEY", False),
+    ],
 )
-def test_a_profile_for_another_host_takes_no_key_of_privyx(
-    agent: str, variable: str, monkeypatch: pytest.MonkeyPatch
+def test_a_profile_takes_the_top_provider_and_only_its_own_key(
+    agent: str, variable: str, sent: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv(variable, KEY)
-    monkeypatch.setenv("PRIVYX_PROVIDER", "openai")  # the top's choice, not the profile's
+    monkeypatch.setenv("PRIVYX_PROVIDER", "openai")
 
-    assert resolve_api_key(load_config(agent=agent)) is None
+    settings = load_config(agent=agent)
+
+    assert resolve_api_key(settings) == (KEY if sent else None)
+    check_credential(settings)  # never to another origin
 
 
 def test_the_old_upstream_keys_still_work_with_a_warning(tmp_path: Path) -> None:
@@ -348,3 +361,304 @@ def test_a_launch_that_would_send_no_credential_names_the_setting_to_write(
     assert result.exit_code == 0
     assert ("agents.p.privyx.provider.forward_client_auth: true" in caplog.text) is warned
     assert KEY not in caplog.text
+
+
+def test_a_provider_written_at_the_top_serves_every_built_in_profile(tmp_path: Path) -> None:
+    config = _file(
+        tmp_path / "c.yaml",
+        {"providers": {"gw": {"base_url": ROUTER, "api_key": KEY}}, "provider": "gw"},
+    )
+
+    for agent in ("claude", "codex"):
+        settings = load_config(config, agent=agent)
+        assert (resolve_base_url(settings), resolve_api_key(settings)) == (ROUTER, KEY)
+        check_credential(settings)
+
+
+def test_the_layers_decide_in_order_file_environment_profile_then_cli(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    providers = {
+        "gw": {"base_url": ROUTER},
+        "other": {"base_url": "https://other.example"},
+        "third": {"base_url": "https://third.example"},
+    }
+    config = _file(tmp_path / "c.yaml", {"providers": providers, "provider": "gw"})
+    monkeypatch.setenv("PRIVYX_PROVIDER", "other")
+
+    assert resolve_base_url(load_config(config, agent="claude")) == "https://other.example"
+    settings = load_config(config, agent="claude", extra={"provider": "third"})
+    assert resolve_base_url(settings) == "https://third.example"
+
+
+def test_a_url_and_key_written_at_the_top_go_together_and_keep_the_profile_type(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("PRIVYX_UPSTREAM_URL", ROUTER)
+    monkeypatch.setenv("PRIVYX_API_KEY", KEY)
+
+    settings = load_config(agent="claude")
+
+    assert (resolve_base_url(settings), resolve_api_key(settings)) == (ROUTER, KEY)
+    assert settings.provider.type == "anthropic"  # the type claude had, not generic
+    check_credential(settings)
+
+
+def test_the_upstream_flag_does_not_take_a_key_written_for_another_origin(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("PRIVYX_API_KEY", KEY)
+
+    settings = load_config(extra={"upstream_url": ROUTER}, agent="claude")
+
+    with pytest.raises(ConfigError, match="would go to https://router.example.com"):
+        check_credential(settings)
+
+
+def test_a_key_the_profile_does_not_use_is_named_in_a_warning(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("PRIVYX_API_KEY", KEY)
+
+    warnings = read_config(agent="claude").warnings
+
+    assert any("provider.api_key from environment is not sent" in w for w in warnings)
+
+
+@pytest.mark.parametrize(
+    ("config", "exit_code", "message"),
+    [
+        ({"provider": {"type": "openai"}}, 1, "claude speaks the anthropic API"),
+        ({"provider": {"type": "openai", "base_url": ROUTER}}, 0, None),
+        (
+            {"provider": {"type": "openai"}, "agents": {"claude": {"provider": "anthropic"}}},
+            0,
+            None,
+        ),
+    ],
+    ids=["vendor-host", "own-base-url", "profile-patched"],
+)
+def test_a_vendor_host_is_refused_for_an_agent_of_another_vendor(
+    config: dict[str, object], exit_code: int, message: str | None, tmp_path: Path
+) -> None:
+    result = CliRunner().invoke(
+        cli, ["-c", str(_file(tmp_path / "c.yaml", config)), "run", "--dry-run", "claude"]
+    )
+
+    assert result.exit_code == exit_code
+    if message:
+        assert message in result.output
+
+
+EXAMPLE_ROUTER = Path(__file__).parents[3] / "configs" / "examples" / "custom.yaml"
+
+
+def test_the_router_example_does_not_forward_the_client_login() -> None:
+    settings = load_config(EXAMPLE_ROUTER, agent="claude")
+
+    assert settings.provider.forward_client_auth is False
+    assert settings.providers["router"].forward_client_auth is False
+
+
+def test_a_profile_extending_claude_is_refused_a_vendor_host_under_its_own_command(
+    tmp_path: Path,
+) -> None:
+    config = _file(
+        tmp_path / "c.yaml",
+        {
+            "provider": {"type": "openai"},
+            "agents": {"claude-work": {"extends": "claude", "command": "claude-work"}},
+        },
+    )
+
+    result = CliRunner().invoke(cli, ["-c", str(config), "run", "--dry-run", "claude-work"])
+
+    assert result.exit_code == 1
+    assert "claude-work speaks the anthropic API" in result.output
+
+
+def test_a_key_for_a_named_provider_the_profile_does_not_use_is_named(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PRIVYX_API_KEY", KEY)
+    config = _file(
+        tmp_path / "c.yaml",
+        {
+            "providers": {"work": {"type": "generic", "base_url": ROUTER}},
+            "provider": "work",
+            "agents": {"claude": {"provider": "anthropic"}},
+        },
+    )
+
+    loaded = read_config(config, agent="claude")
+
+    assert loaded.settings.provider.type == "anthropic"
+    assert any("providers.work.api_key from environment is not sent" in w for w in loaded.warnings)
+    assert resolve_api_key(loaded.settings) is None
+
+
+def test_the_plan_names_the_provider_in_use_and_where_it_was_written(tmp_path: Path) -> None:
+    config = _file(
+        tmp_path / "c.yaml",
+        {"providers": {"work": {"type": "generic", "base_url": ROUTER}}, "provider": "work"},
+    )
+
+    text = CliRunner().invoke(cli, ["-c", str(config), "run", "--dry-run", "claude"])
+    plan = CliRunner().invoke(cli, ["-c", str(config), "run", "--dry-run", "--json", "claude"])
+
+    assert f"Provider: work (generic) [{config}]" in text.output
+    assert json.loads(plan.output)["provider"] == {
+        "name": "work",
+        "type": "generic",
+        "source": str(config),
+    }
+
+
+@pytest.mark.parametrize(
+    ("first", "later"),
+    [
+        ({"base_url": ROUTER, "api_key": KEY}, {"base_url": OWN, "headers": {"x-foo": "bar"}}),
+        ({"base_url": ROUTER, "headers": {"x-foo": "bar"}}, {"base_url": OWN, "api_key": KEY}),
+    ],
+    ids=["key-then-header", "header-then-key"],
+)
+def test_a_later_field_does_not_take_an_earlier_credential_to_another_origin(
+    first: dict[str, object], later: dict[str, object], tmp_path: Path
+) -> None:
+    config = _file(tmp_path / "c.yaml", {"providers": {"work": first}, "provider": "work"})
+
+    settings = load_config(config, extra={"providers": {"work": later}}, agent="claude")
+
+    with pytest.raises(ConfigError, match="would go to https://own.example.com"):
+        check_credential(settings)
+
+
+def test_a_later_header_at_the_same_origin_keeps_the_key(tmp_path: Path) -> None:
+    config = _file(
+        tmp_path / "c.yaml",
+        {"providers": {"work": {"base_url": ROUTER, "api_key": KEY}}, "provider": "work"},
+    )
+
+    settings = load_config(
+        config,
+        extra={"providers": {"work": {"base_url": ROUTER, "headers": {"x-foo": "bar"}}}},
+        agent="claude",
+    )
+
+    check_credential(settings)
+    assert resolve_api_key(settings) == KEY
+
+
+def test_a_wrapper_of_gemini_is_refused_a_vendor_host_by_its_built_in_profile(
+    tmp_path: Path,
+) -> None:
+    config = _file(
+        tmp_path / "c.yaml",
+        {
+            "provider": {"type": "openai"},
+            "agents": {"gemini-work": {"extends": "gemini", "command": "gemini-wrap"}},
+        },
+    )
+
+    result = CliRunner().invoke(cli, ["-c", str(config), "run", "--dry-run", "gemini-work"])
+
+    assert result.exit_code == 1
+    assert "gemini-work speaks the google API" in result.output
+
+
+def test_an_unrelated_profile_running_gemini_is_refused_too(tmp_path: Path) -> None:
+    config = _file(
+        tmp_path / "c.yaml",
+        {
+            "provider": {"type": "openai"},
+            "agents": {"acme": {"command": "gemini", "env_vars": ["GOOGLE_GEMINI_BASE_URL"]}},
+        },
+    )
+
+    result = CliRunner().invoke(cli, ["-c", str(config), "run", "--dry-run", "acme"])
+
+    assert result.exit_code == 1
+    assert "acme speaks the google API" in result.output
+
+
+def test_every_unused_credential_field_is_named_in_its_warning(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PRIVYX_API_KEY", KEY)
+    config = _file(tmp_path / "c.yaml", {"provider": {"headers": {"x-team": "apollo"}}})
+
+    loaded = read_config(config, agent="claude")
+
+    warning = next(w for w in loaded.warnings if "is not sent" in w)
+    assert "provider.api_key from environment" in warning
+    assert f"provider.headers.x-team from {config}" in warning
+
+
+def test_clearing_a_key_leaves_no_origin_behind(tmp_path: Path) -> None:
+    config = _file(
+        tmp_path / "c.yaml",
+        {"providers": {"work": {"base_url": ROUTER, "api_key": KEY}}, "provider": "work"},
+    )
+
+    settings = load_config(
+        config,
+        extra={"providers": {"work": {"base_url": OWN, "api_key": "", "headers": {"x-new": "v"}}}},
+        agent="claude",
+    )
+
+    assert resolve_api_key(settings) is None
+    check_credential(settings)  # the new header goes to its own origin
+
+
+def test_a_header_of_another_origin_still_refuses_a_cleared_key_move(tmp_path: Path) -> None:
+    config = _file(
+        tmp_path / "c.yaml",
+        {
+            "providers": {"work": {"base_url": ROUTER, "headers": {"x-old": "o"}}},
+            "provider": "work",
+        },
+    )
+
+    settings = load_config(
+        config,
+        extra={"providers": {"work": {"base_url": OWN, "api_key": "", "headers": {}}}},
+        agent="claude",
+    )
+
+    with pytest.raises(ConfigError, match="would go to https://own.example.com"):
+        check_credential(settings)
+
+
+def test_the_copied_key_of_a_built_in_type_ignores_headers_it_does_not_send(tmp_path: Path) -> None:
+    config = _file(
+        tmp_path / "c.yaml",
+        {"providers": {"anthropic": {"base_url": ROUTER, "headers": {"x-foo": "a"}}}},
+    )
+
+    settings = load_config(
+        config,
+        extra={
+            "providers": {"anthropic": {"base_url": OWN, "api_key": KEY}},
+            "provider": {"type": "anthropic", "base_url": OWN},
+        },
+        agent="claude",
+    )
+
+    assert resolve_api_key(settings) == KEY
+    check_credential(settings)
+
+
+def test_the_copied_key_is_refused_with_a_header_sent_from_another_origin(tmp_path: Path) -> None:
+    config = _file(tmp_path / "c.yaml", {"provider": {"headers": {"x-a": "v"}}})
+
+    settings = load_config(
+        config,
+        extra={
+            "providers": {"anthropic": {"base_url": OWN, "api_key": KEY}},
+            "provider": {"type": "anthropic", "base_url": OWN},
+        },
+        agent="claude",
+    )
+
+    with pytest.raises(ConfigError, match="would go to https://own.example.com"):
+        check_credential(settings)

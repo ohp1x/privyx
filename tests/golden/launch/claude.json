@@ -119,7 +119,7 @@
       "Command: claude --settings '{\"env\": {\"ANTHROPIC_BASE_URL\": \"***\"}}'",
       "Type: claude",
       "Proxy: http://127.0.0.1:<auto> (transparent)",
-      "Provider: anthropic [defaults]",
+      "Provider: anthropic [CLI]",
       "Upstream: https://upstream.example.com/v1 [CLI]",
       "Native endpoint (overridden): https://anthropic.example.com [environment ANTHROPIC_BASE_URL]",
       "Routing: tool → http://127.0.0.1:<auto> → https://upstream.example.com",
@@ -150,39 +150,10 @@
   },
   "provider": {
     "run": "privyx run --dry-run --provider google claude",
-    "exit_code": 0,
+    "exit_code": 1,
     "output": [
-      "Profile: claude",
-      "Command: claude --settings '{\"env\": {\"ANTHROPIC_BASE_URL\": \"***\"}}'",
-      "Type: claude",
-      "Proxy: http://127.0.0.1:<auto> (transparent)",
-      "Provider: google [CLI]",
-      "Upstream: https://generativelanguage.googleapis.com [provider default (CLI)]",
-      "Routing: tool → http://127.0.0.1:<auto> → https://generativelanguage.googleapis.com",
-      "Session: conversation [run defaults]",
-      "Anchor: auto-provision on launch [defaults]",
-      "Budget: none",
-      "Source command: defaults",
-      "Source base_path: defaults",
-      "Source type: defaults",
-      "Source args: defaults",
-      "Source server.host: defaults",
-      "Source proxy.mode: defaults",
-      "Source run.port: run defaults",
-      "Source arguments: CLI",
-      "Environment injected:",
-      "  ANTHROPIC_BASE_URL=http://127.0.0.1:<auto> [defaults]"
-    ],
-    "launch": {
-      "argv": [
-        "claude",
-        "--settings",
-        "{\"env\": {\"ANTHROPIC_BASE_URL\": \"http://127.0.0.1:<auto>\"}}"
-      ],
-      "env": {
-        "ANTHROPIC_BASE_URL": "http://127.0.0.1:<auto>"
-      }
-    }
+      "Error: claude speaks the anthropic API, but the provider in use is of type 'google' with no base_url, so its requests would go to https://generativelanguage.googleapis.com; use a provider of type anthropic ('provider', 'PRIVYX_PROVIDER', or 'agents.claude.provider'), or give this provider a base_url"
+    ]
   },
   "privyx-key": {
     "run": "privyx run --dry-run claude",

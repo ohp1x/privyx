@@ -119,7 +119,7 @@
       "Command: aider",
       "Type: env",
       "Proxy: http://127.0.0.1:<auto>/v1 (transparent)",
-      "Provider: openai [defaults]",
+      "Provider: openai [CLI]",
       "Upstream: https://upstream.example.com/v1 [CLI]",
       "Native endpoint (overridden): https://aider.example.com/v1 [environment OPENAI_API_BASE]",
       "Routing: tool → http://127.0.0.1:<auto>/v1 → https://upstream.example.com",

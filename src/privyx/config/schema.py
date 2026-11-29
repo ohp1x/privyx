@@ -529,10 +529,14 @@ class Settings(BaseModel):
     #: ``privyx run``: also mask the workspace's git authors, remote owners and
     #: names, and ``.env`` values, read at launch and kept in memory only.
     harvest: bool = False
-    #: The ``base_url`` and ``type`` the provider's credential was written
-    #: with, when the loader read one: the only origin it is sent to (see
-    #: :func:`privyx.providers.check_credential`).  ``None``: the provider's own.
-    _home: tuple[str, str] | None = PrivateAttr(default=None)
+    #: The ``base_url`` and ``type`` each credential field of the provider was
+    #: written with, when the loader read them: each is an origin the credential
+    #: may go to (see :func:`privyx.providers.check_credential`).  Empty: the
+    #: provider's own.
+    _homes: tuple[tuple[str, str], ...] = PrivateAttr(default=())
+    #: The name of the provider in use, as the loader selected it: ``""`` for
+    #: the one written inline at the top.
+    _provider_name: str = PrivateAttr(default="")
 
     @model_validator(mode="after")
     def _named_types(self) -> Settings:

@@ -201,7 +201,8 @@ def test_privyx_api_key_belongs_to_the_provider_selected_at_the_top(
     assert resolve_api_key(load_config(agent="grok")) is None  # its profile's provider
     monkeypatch.setenv("PRIVYX_PROVIDER", "anthropic")
     assert resolve_api_key(load_config()) == "from-env"
-    assert resolve_api_key(load_config(agent="codex")) is None
+    # The top's provider replaces codex's, and the key is the top's provider's.
+    assert resolve_api_key(load_config(agent="codex")) == "from-env"
 
 
 def test_anthropic_provider_sets_the_version_header() -> None:

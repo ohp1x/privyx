@@ -11,6 +11,7 @@ from click.testing import CliRunner
 from privyx import load_config
 from privyx.agents import Agent as AgentKind
 from privyx.agents import client_metadata
+from privyx.agents._base import LaunchContext
 from privyx.app import Privyx, read_config
 from privyx.cli.main import cli
 from privyx.core import ConfigError
@@ -126,3 +127,11 @@ def test_a_types_own_target_is_expanded(tmp_path: Path) -> None:
     result = CliRunner().invoke(cli, ["run", "--dry-run", "ollama:"])
     assert result.exit_code == 2
     assert "name a model after ollama:" in result.output
+
+
+def test_launch_context_keeps_per_request_in_its_position() -> None:
+    """Callers built before profile_provider existed pass per_request fifth."""
+    context = LaunchContext("pi", (), {}, "anthropic", True)
+
+    assert context.per_request is True
+    assert context.profile_provider == ""

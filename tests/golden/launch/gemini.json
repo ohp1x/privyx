@@ -125,7 +125,7 @@
       "Command: gemini",
       "Type: env",
       "Proxy: http://127.0.0.1:<auto> (transparent)",
-      "Provider: google [defaults]",
+      "Provider: google [CLI]",
       "Upstream: https://upstream.example.com/v1 [CLI]",
       "Native endpoint (overridden): https://gemini.example.com [environment GOOGLE_GEMINI_BASE_URL]",
       "Routing: tool → http://127.0.0.1:<auto> → https://upstream.example.com",

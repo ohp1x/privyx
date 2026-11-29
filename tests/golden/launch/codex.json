@@ -123,7 +123,7 @@
       "Command: codex -c 'openai_base_url=\"http://127.0.0.1:<auto>/v1\"' -c 'model_providers.router.base_url=\"http://127.0.0.1:<auto>/v1\"'",
       "Type: codex",
       "Proxy: http://127.0.0.1:<auto>/v1 (transparent)",
-      "Provider: openai [defaults]",
+      "Provider: openai [CLI]",
       "Upstream: https://upstream.example.com/v1 [CLI]",
       "Native endpoint (overridden): https://codex.example.com/v1 [Codex config (model_providers.router)]",
       "Routing: tool → http://127.0.0.1:<auto>/v1 → https://upstream.example.com",
@@ -156,39 +156,10 @@
   },
   "provider": {
     "run": "privyx run --dry-run --provider google codex",
-    "exit_code": 0,
+    "exit_code": 1,
     "output": [
-      "Profile: codex",
-      "Command: codex -c 'openai_base_url=\"http://127.0.0.1:<auto>/v1\"'",
-      "Type: codex",
-      "Proxy: http://127.0.0.1:<auto>/v1 (transparent)",
-      "Provider: google [CLI]",
-      "Upstream: https://generativelanguage.googleapis.com [provider default (CLI)]",
-      "Routing: tool → http://127.0.0.1:<auto>/v1 → https://generativelanguage.googleapis.com",
-      "Session: conversation [run defaults]",
-      "Anchor: auto-provision on launch [defaults]",
-      "Budget: none",
-      "Source command: defaults",
-      "Source base_path: defaults",
-      "Source type: defaults",
-      "Source args: defaults",
-      "Source server.host: defaults",
-      "Source proxy.mode: defaults",
-      "Source run.port: run defaults",
-      "Source arguments: CLI",
-      "Environment injected:",
-      "  OPENAI_BASE_URL=http://127.0.0.1:<auto>/v1 [defaults]"
-    ],
-    "launch": {
-      "argv": [
-        "codex",
-        "-c",
-        "openai_base_url=\"http://127.0.0.1:<auto>/v1\""
-      ],
-      "env": {
-        "OPENAI_BASE_URL": "http://127.0.0.1:<auto>/v1"
-      }
-    }
+      "Error: codex speaks the openai API, but the provider in use is of type 'google' with no base_url, so its requests would go to https://generativelanguage.googleapis.com; use a provider of type openai ('provider', 'PRIVYX_PROVIDER', or 'agents.codex.provider'), or give this provider a base_url"
+    ]
   },
   "privyx-key": {
     "run": "privyx run --dry-run codex",

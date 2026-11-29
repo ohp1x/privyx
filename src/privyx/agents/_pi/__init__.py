@@ -34,4 +34,11 @@ class PiAgent(Agent):
 
     def env(self, launch: LaunchContext) -> dict[str, str]:
         # One upstream for every request: the extension sends them all as this provider's.
-        return {} if launch.per_request else {"PRIVYX_PI_PROVIDER": launch.provider}
+        if launch.per_request:
+            return {}
+        # A router's connection type ("generic") is no pi provider: the profile's own
+        # model provider is, unless PRIVYX_PI_PROVIDER names another one.
+        name = launch.provider
+        if name == "generic" and launch.profile_provider:
+            name = launch.profile_provider
+        return {"PRIVYX_PI_PROVIDER": name}

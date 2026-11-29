@@ -155,6 +155,9 @@ class CodexAgent(Agent):
     metadata_keys = frozenset({"client_metadata"})
     masked_headers = frozenset({"x-codex-turn-metadata"})
 
+    def vendor_api(self, profile: str, command: str) -> str | None:
+        return "openai"
+
     def endpoint(self, launch: LaunchContext) -> Endpoint | None:
         argv = list(launch.argv)
         custom = custom_provider(launch.environment, argv)

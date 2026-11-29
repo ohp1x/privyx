@@ -77,7 +77,7 @@ privyx run -u https://api.example.com --env-var MY_TOOL_BASE_URL -- my-tool --fl
 
 | Option | Description |
 |---|---|
-| `-p`, `--provider` | Provider type upstream (`openai`, `anthropic`, `google`, `generic`, or a plugin). Known targets set it for you. |
+| `-p`, `--provider` | Named provider the run uses, one of `providers` (`openai`, `anthropic`, `google`, `generic`, or a plugin's). It wins over every other choice. Known targets set it for you. |
 | `-u`, `--upstream` | Upstream URL. The transparent proxy uses only its origin and appends the tool's own paths, or keeps its path too with `provider.path_mapping.mode: prefix`; the gateway posts to it as written. Without an explicit upstream, transparent mode follows supported native endpoint settings, then the provider default. |
 | `--port` | Proxy port. `0` (default) picks a free one. |
 | `--env-var` | Also set this environment variable to the proxy URL. Repeatable. |
@@ -227,7 +227,8 @@ provider in `PRIVYX_PI_PROVIDER` (in `env` or `env_from`), when an upstream is
 set (`--upstream`, profile `upstream`), with `proxy.mode: gateway`, or when
 Privyx has an API key or `provider.headers` of its own, which every provider
 would otherwise receive. Without `PRIVYX_PI_PROVIDER`, that pi provider is the
-one `provider.type` names (`anthropic` by default). pi refuses the models of
+one `provider.type` names (`anthropic` by default). A router's `generic` type
+names none, so the profile's own provider names it. pi refuses the models of
 every other provider, and of that provider a model of an API Privyx cannot
 mask. A profile for one provider is `pi:deepseek` in
 [Coding agents](../tutorials/coding-agents.md). With one upstream, a provider

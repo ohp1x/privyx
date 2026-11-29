@@ -31,7 +31,9 @@ from privyx.agents._exec import exec_agent as exec_agent
 from privyx.agents._exec import wait_for_agent_exit as wait_for_agent_exit
 from privyx.agents._plan import LaunchPlan, Target, build_launch_plan, profile_target
 from privyx.config.agents import profile_type
-from privyx.core import PrivyxError
+from privyx.config.defaults import DEFAULT_BASE_URLS
+from privyx.config.providers import origin
+from privyx.core import ConfigError, PrivyxError
 
 if TYPE_CHECKING:
     from privyx.app._privyx import Privyx
@@ -156,6 +158,7 @@ def plan_launch(
     """
     from privyx.providers import check_credential, held_credential
 
+    _check_vendor(settings, spec, name)
     check_credential(settings)
     credentials = held_credential(settings)
     if credentials is None and (warning := _no_credential(settings, name)):
@@ -171,6 +174,43 @@ def plan_launch(
         name=name,
         extra_env_vars=extra_env_vars,
         sources=sources,
+    )
+
+
+def _built_in_lineage(settings: Settings, name: str) -> str:
+    """The profile at the top of ``name``'s ``extends`` chain: the one it descends from."""
+    current, seen = name, {name}
+    while (profile := settings.agents.get(current)) is not None and profile.extends:
+        if profile.extends in seen:
+            break
+        current = profile.extends
+        seen.add(current)
+    return current
+
+
+def _check_vendor(settings: Settings, spec: Target, name: str) -> None:
+    """Refuse a vendor's own host for an agent that speaks another vendor's API.
+
+    A provider of type ``openai``, ``anthropic``, or ``google`` with no
+    ``base_url`` sends to that vendor's host.  An agent built for another
+    vendor's API would send its requests there, and with them the client's own
+    login when ``forward_client_auth`` is on, so the launch stops before it.
+
+    Raises:
+        ConfigError: If the agent's API is another vendor's and no URL says where it goes.
+    """
+    label = name or spec.command
+    api = spec.agent.vendor_api(_built_in_lineage(settings, label), spec.command)
+    kind = settings.provider.type
+    if api in (None, kind) or kind not in ("anthropic", "google", "openai"):
+        return
+    if settings.provider.base_url or settings.upstream_url:
+        return
+    raise ConfigError(
+        f"{label} speaks the {api} API, but the provider in use is of type {kind!r} with no "
+        f"base_url, so its requests would go to {origin(DEFAULT_BASE_URLS[kind])}; use a "
+        f"provider of type {api} ('provider', 'PRIVYX_PROVIDER', or 'agents.{label}.provider'), "
+        "or give this provider a base_url"
     )
 
 

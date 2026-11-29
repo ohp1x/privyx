@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+
+- **Config:** a provider written at the top now applies to every agent profile, so `run claude` no longer ignores it; a profile keeps its own choice with `agents.<name>.provider`. A provider of another vendor's type without a `base_url` is refused for an agent of another vendor's API, and `run` names the provider in use.
+
 ### Fixed
 
 - **Proxy:** restore pseudonyms inside JSON-formatted Claude replies, including session titles whose tokens use JSON escapes

@@ -64,7 +64,8 @@ def test_profile_layers_and_sources(
 
     project.write_text("provider:\n  base_url: https://project-common.example\n")
     trust(project)
-    assert load_config(agent="codex").upstream_url == "https://project-common.example"
+    # A common URL written at the top is codex's provider's URL now: a built-in profile takes it.
+    assert resolve_base_url(load_config(agent="codex")) == "https://project-common.example"
 
     monkeypatch.setenv("PRIVYX_UPSTREAM_URL", "https://env.example")
     monkeypatch.setenv("PRIVYX_PROVIDER", "anthropic")
@@ -72,10 +73,10 @@ def test_profile_layers_and_sources(
     loaded = read_config(agent="codex")
     sources = loaded.sources
     settings = loaded.settings
-    assert settings.upstream_url == "https://env.example"
-    assert settings.provider.type == "openai"  # the profile's: PRIVYX_PROVIDER is the top's
+    assert resolve_base_url(settings) == "https://env.example"
+    assert settings.provider.type == "anthropic"  # PRIVYX_PROVIDER is a later choice: it wins
     assert settings.agents["codex"].base_path == "/env"
-    assert sources["upstream_url"] == "environment"
+    assert sources["provider.base_url"] == "environment"
     loaded = read_config(
         agent="codex",
         extra={"upstream_url": "https://cli.example", "provider": "generic"},
@@ -103,7 +104,7 @@ def test_profile_wins_within_layer_but_later_common_settings_win(
     assert settings.provider.type == "openai"
     assert settings.upstream_url == "https://agent.example"
     monkeypatch.setenv("PRIVYX_PROVIDER", "anthropic")
-    assert load_config(config, agent="claude").provider.type == "openai"
+    assert load_config(config, agent="claude").provider.type == "anthropic"  # a later layer
     assert load_config(config).provider.type == "anthropic"
     monkeypatch.delenv("PRIVYX_PROVIDER")
     # Other commands do not select or apply agent transport settings.
@@ -251,8 +252,9 @@ def test_inheritance_resolves_final_parent_and_preserves_child_origins(
     assert sources["agents.work.env.SHARED"] == str(global_file)
     monkeypatch.setenv("PRIVYX_UPSTREAM_URL", "https://environment.example")
     monkeypatch.setenv("PRIVYX_PROVIDER", "openai")
-    assert load_config(agent="work").upstream_url == "https://environment.example"
-    assert load_config(agent="work").provider.type == "anthropic"  # the profile's
+    # The environment's choice replaces the profile's provider; its URL is the provider's.
+    assert resolve_base_url(load_config(agent="work")) == "https://environment.example"
+    assert load_config(agent="work").provider.type == "openai"
 
 
 def test_child_replaces_lists_and_can_change_env_source(tmp_path: Path) -> None:
@@ -515,21 +517,31 @@ def test_a_readable_file_with_a_credential_is_warned_about(
 
 @pytest.mark.parametrize("agent", ["grok", "ollama"])
 @pytest.mark.parametrize(
-    "environment",
+    ("environment", "key"),
     [
-        {"PRIVYX_API_KEY": "sk-" + "proj-fake"},
-        {"PRIVYX_OPENAI_API_KEY": "sk-" + "proj-fake"},
-        {"PRIVYX_PROVIDER": "openai", "PRIVYX_OPENAI_API_KEY": "sk-" + "proj-fake"},
-        {"PRIVYX_PROVIDER": "anthropic", "PRIVYX_ANTHROPIC_API_KEY": "sk-" + "ant-fake"},
-        {"PRIVYX_PROVIDER": "google", "PRIVYX_GOOGLE_API_KEY": "AIza" + "fake"},
+        ({"PRIVYX_API_KEY": "sk-" + "proj-fake"}, None),
+        ({"PRIVYX_OPENAI_API_KEY": "sk-" + "proj-fake"}, None),
+        # The provider the top selects serves every profile, with its own key only.
+        (
+            {"PRIVYX_PROVIDER": "openai", "PRIVYX_OPENAI_API_KEY": "sk-" + "proj-fake"},
+            "PRIVYX_OPENAI_API_KEY",
+        ),
+        (
+            {"PRIVYX_PROVIDER": "anthropic", "PRIVYX_ANTHROPIC_API_KEY": "sk-" + "ant-fake"},
+            "PRIVYX_ANTHROPIC_API_KEY",
+        ),
+        (
+            {"PRIVYX_PROVIDER": "google", "PRIVYX_GOOGLE_API_KEY": "AIza" + "fake"},
+            "PRIVYX_GOOGLE_API_KEY",
+        ),
     ],
 )
 def test_a_profile_for_another_host_sends_no_key_of_privyx(
-    agent: str, environment: dict[str, str], monkeypatch: pytest.MonkeyPatch
+    agent: str, environment: dict[str, str], key: str | None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     for name, value in environment.items():
         monkeypatch.setenv(name, value)
-    assert resolve_api_key(load_config(agent=agent)) is None
+    assert resolve_api_key(load_config(agent=agent)) == (None if key is None else environment[key])
 
 
 def test_a_profile_for_another_host_uses_a_provider_of_its_own() -> None:

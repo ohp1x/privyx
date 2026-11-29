@@ -617,7 +617,7 @@ def test_run_writes_the_plan_and_the_list_as_json(runner: CliRunner) -> None:
 
     data = json.loads(plan.stdout)
     assert (data["profile"], data["type"], data["command"]) == ("claude", "claude", "claude")
-    assert data["provider"] == {"name": "anthropic", "source": "defaults"}
+    assert data["provider"] == {"name": "anthropic", "type": "anthropic", "source": "defaults"}
     assert data["environment"]["ANTHROPIC_BASE_URL"]["value"] == data["proxy"]["url"]
     assert {"name": "claude", "type": "claude", "provider": "anthropic"}.items() <= next(
         t for t in json.loads(targets.stdout) if t["name"] == "claude"

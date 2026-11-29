@@ -118,7 +118,7 @@
       "Command: opencode",
       "Type: env",
       "Proxy: http://127.0.0.1:<auto>/v1 (transparent)",
-      "Provider: anthropic [defaults]",
+      "Provider: anthropic [CLI]",
       "Upstream: https://upstream.example.com/v1 [CLI]",
       "Routing: tool → http://127.0.0.1:<auto>/v1 → https://upstream.example.com",
       "Session: conversation [run defaults]",

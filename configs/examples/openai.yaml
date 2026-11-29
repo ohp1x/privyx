@@ -4,6 +4,9 @@
 #   OPENAI_BASE_URL=http://127.0.0.1:8000/v1 python app.py    # any OpenAI client
 #
 # `privyx run codex` needs no config for this: its profile picks OpenAI.
+# Every `privyx run` profile uses this provider too, so `privyx run claude` is
+# refused: this provider has no base_url and speaks OpenAI's API. Set
+# `agents.claude.provider: anthropic` (or a base_url here) to run Claude.
 
 provider: openai           # the built-in provider: https://api.openai.com
 # Optional: set PRIVYX_OPENAI_API_KEY to send this key instead of the
