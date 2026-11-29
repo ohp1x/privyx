@@ -335,7 +335,7 @@ privyx run claude-work
 | Profile field | Default | Description |
 |---|---|---|
 | `command` | Required for a new profile | Executable name or path, passed directly to a subprocess. Pass arguments after `--`; this field is not a shell command. |
-| `provider` | the config's `provider` | The named provider the profile uses, one of `providers`, such as `anthropic` or `xai`. `privyx run --provider` picks another for one run. |
+| `provider` | the built-in provider of the tool, such as `anthropic` for `claude` | The named provider the profile uses, one of `providers`, such as `anthropic` or `xai`. A provider written at the top in a later layer (`provider`, `PRIVYX_PROVIDER`, `PRIVYX_UPSTREAM_URL`, `--upstream`) replaces it. `privyx run --provider` picks another for one run. |
 | `upstream` | empty | Explicit HTTP(S) upstream URL. Without an explicit upstream, transparent mode follows supported native agent endpoints, then the provider default. Transparent mode forwards to its origin, or to the full URL with `provider.path_mapping.mode: prefix`; gateway mode uses the full URL. |
 | `env_vars` | `[]` | Environment variable names to set to the local proxy URL. A configured list replaces the built-in profile's list; CLI `--env-var` adds names. Supported native endpoint values are read before injection; other variable names do not imply an upstream unless `endpoint_env` names them. |
 | `endpoint_env` | that of the built-in profile named like the command's file | Environment variables that may hold the tool's own endpoint, in order. The first one set becomes the upstream when none is given explicitly (see [Where requests go](cli.md#where-requests-go)). Inherited with `extends`, so a wrapper with its own `command` follows the same variables as the tool it wraps. Read by type `env` only. |
@@ -524,7 +524,9 @@ file, trusted project files, environment, and CLI. In each layer the selected
 profile's explicit `provider` and `upstream` override the common
 `provider.type` and upstream settings. Later layers win: for example,
 `PRIVYX_UPSTREAM_URL` overrides a file's profile `upstream`, and `--upstream`
-overrides both. In a run plan, a later layer's common `provider.base_url`
+overrides both. A built-in profile's provider is the lowest choice: a provider
+written at the top replaces it, and a URL written there goes with that
+provider's key. In a run plan, a later layer's common `provider.base_url`
 also overrides an earlier profile's upstream. Other commands do not select
 profiles. `privyx config show` displays profile definitions; `privyx run
 --dry-run NAME` displays the effective launch settings and their sources.
@@ -560,11 +562,30 @@ provider: work
 
 `providers` already holds `generic`, `openai`, `anthropic`, `google`, `xai`,
 and `ollama`, so `provider: openai` needs no definition. An agent profile
-selects its own with `provider`, and `--provider` picks one over both. A
+selects its own with `provider`, but a provider written at the top in a later
+layer replaces it, and `--provider` picks one over both. A
 credential (`api_key`, or a header) is sent only to the `base_url` of the
 definition it is written in, or to its type's default URL when that writes
 none; a destination from elsewhere, such as a profile's `upstream`, never takes
-it along, and Privyx refuses to start rather than send it there.
+it along, and Privyx refuses to start rather than send it there. A later layer that
+moves the URL and writes no key or header of its own does not take an earlier
+one along either. A key or header written at the top that the profile's provider
+does not use is reported as a warning.
+
+A provider of type `openai`, `anthropic`, or `google` with no `base_url` sends
+to that vendor's host. Privyx refuses to start an agent of another vendor's API
+with it, such as `provider: openai` for `privyx run claude`: set
+`agents.claude.provider: anthropic`, or give the provider a `base_url`.
+
+The provider a launch uses, by what is written:
+
+| Written | `run claude` uses | `run codex` uses |
+|---|---|---|
+| nothing | the built-in `anthropic` provider, at `api.anthropic.com` | the built-in `openai` provider, at `api.openai.com` |
+| `provider: work`, or `PRIVYX_PROVIDER=work` | `work`, with its key | `work`, with its key |
+| `provider` mapping with `type` or `base_url`, `PRIVYX_UPSTREAM_URL` with `PRIVYX_API_KEY`, or `--upstream` | the top's provider, at its URL, with its key | the same |
+| `--provider work` | `work` | `work` |
+| `agents.codex.provider: openai` in the same layer as `provider: gw` | `gw` | `openai` |
 
 A `provider` mapping holds the same keys as an entry of `providers`:
 
@@ -868,7 +889,7 @@ For the old file keys, see [Upgrading](upgrading.md).
 | `PRIVYX_HOST`, `PRIVYX_PORT` | `server.host`, `server.port` |
 | `PRIVYX_LOG_LEVEL`, `PRIVYX_LOGGING`, `PRIVYX_LOG_FILE` | `log.level`, `log.format`, `log.file` |
 | `PRIVYX_UPSTREAM_URL` | `upstream_url`, the destination that wins over the provider's `base_url`; the same as `--upstream`. A config file does not write it |
-| `PRIVYX_PROVIDER` | The provider selected: the name of one of `providers`; overrides a file's selected agent provider |
+| `PRIVYX_PROVIDER` | The provider selected: the name of one of `providers`; replaces the provider a file selects for an agent profile, a built-in profile's included. A profile's own `privyx` settings and `--provider` still win |
 | `PRIVYX_AGENTS` | JSON object of agent profile overrides, merged field by field |
 | `PRIVYX_API_KEY` | `api_key` of the selected provider |
 | `PRIVYX_OPENAI_API_KEY`, `PRIVYX_ANTHROPIC_API_KEY`, `PRIVYX_GOOGLE_API_KEY` | `providers.openai.api_key`, `providers.anthropic.api_key`, `providers.google.api_key` |

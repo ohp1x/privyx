@@ -41,6 +41,8 @@ class LaunchContext:
     provider: str
     #: Whether each request names its own upstream (:attr:`Agent.upstream_per_request`).
     per_request: bool = False
+    #: The profile's own provider name, before a provider written above it.
+    profile_provider: str = ""
 
 
 class Agent(Component, kind="agent"):
@@ -59,6 +61,16 @@ class Agent(Component, kind="agent"):
     #: The variable the core sets to a fresh token when each request names its
     #: own upstream; ``None`` when the tool cannot.
     upstream_per_request: ClassVar[str | None] = None
+
+    def vendor_api(self, profile: str, command: str) -> str | None:
+        """The vendor whose API this tool speaks alone, or ``None`` if it speaks several or none.
+
+        ``profile`` is the built-in profile the launch's profile descends from
+        through ``extends`` (its own name if it extends none), and ``command``
+        the executable it runs: a type that serves tools of different vendors
+        tells them apart by the profile first, then by the command.
+        """
+        return None
 
     def expand(self, target: str, args: tuple[str, ...]) -> tuple[str, tuple[str, ...]] | None:
         """A target syntax of the type's own, such as ``ollama:<model>``, as a profile and args."""

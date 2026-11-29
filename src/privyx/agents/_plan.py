@@ -38,6 +38,9 @@ class Target:
     env_from: dict[str, str] = field(default_factory=dict)
     default_args: tuple[str, ...] = field(default=(), repr=False)
     budget: BudgetConfig = field(default_factory=BudgetConfig)
+    #: The profile's own provider name, which names the tool's model provider
+    #: when the connection type is not a provider name (a router's ``generic``).
+    model_provider: str = ""
 
     @property
     def type(self) -> str:
@@ -57,6 +60,7 @@ def profile_target(profile: AgentConfig, agent: Agent) -> Target:
         env_from=dict(profile.env_from),
         default_args=tuple(profile.args),
         budget=profile.budget,
+        model_provider=profile.provider,
     )
 
 
@@ -88,6 +92,8 @@ class LaunchPlan:
     native_endpoint: Endpoint | None = field(default=None, repr=False)
     #: Set when each request names its upstream (pi); see privyx.proxy.Pipeline.
     run_token: str | None = field(default=None, repr=False)
+    #: The provider in use by its name, ``""`` for the one written inline.
+    provider_name: str = ""
 
     def bind_port(self, port: int) -> LaunchPlan:
         return replace(self, port=port)
@@ -220,6 +226,7 @@ def build_launch_plan(
         argv=(*spec.default_args, *argv),
         environment={**inherited, **custom},
         provider=spec.provider,
+        profile_provider=spec.model_provider,
     )
     run_token = None
     # After env_from, which can choose the one upstream too: what the type sets
@@ -305,6 +312,7 @@ def build_launch_plan(
         upstream=resolved,
         route=route,
         provider=settings.provider.type,
+        provider_name=settings._provider_name,
         proxy_mode=settings.proxy.mode,
         session=settings.session.strategy,
         anchor=anchor,

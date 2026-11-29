@@ -19,6 +19,10 @@ FALLBACK_ENV: dict[str, tuple[tuple[str, ...], str]] = {
 }
 
 
+#: The vendor API of the built-in profiles of type ``env`` that name one vendor.
+_COMMAND_VENDOR = {"openai": "openai", "grok": "openai", "gemini": "google"}
+
+
 class EnvAgent(Agent):
     """A tool pointed at the proxy by ``env_vars`` alone.
 
@@ -37,6 +41,9 @@ class EnvAgent(Agent):
         _names = field_validator("endpoint_env")(env_names)
 
     options: Options
+
+    def vendor_api(self, profile: str, command: str) -> str | None:
+        return _COMMAND_VENDOR.get(profile) or _COMMAND_VENDOR.get(Path(command).name)
 
     def endpoint(self, launch: LaunchContext) -> Endpoint | None:
         for key in self.endpoint_env(launch.command):

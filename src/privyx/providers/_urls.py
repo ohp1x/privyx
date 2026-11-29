@@ -59,10 +59,12 @@ def held_credential(settings: Any) -> str | None:
 def check_credential(settings: Any, *, where: str = "") -> None:
     """Refuse a destination that would take the provider's credential to another origin.
 
-    A credential goes only to the origin of the ``base_url`` it was written
-    with, or of its type's default (``settings._home``, set by the loader;
-    the provider's own when settings are built directly).  ``where`` names
-    the destination when it is not ``upstream_url``'s.
+    Each credential field goes only to the origin of the ``base_url`` it was
+    written with, or of its type's default (``settings._homes``, set by the
+    loader; the provider's own when settings are built directly).  The
+    destination must be the origin of every one of them, since the provider
+    sends them together.  ``where`` names the destination when it is not
+    ``upstream_url``'s.
 
     Raises:
         ConfigError: If the requests would go to another origin.
@@ -70,16 +72,16 @@ def check_credential(settings: Any, *, where: str = "") -> None:
     held = held_credential(settings)
     if held is None:
         return
-    base, kind = settings._home or (settings.provider.base_url, settings.provider.type)
-    home = base or DEFAULT_BASE_URLS.get(kind, DEFAULT_BASE_URLS["generic"])
     destination = where or resolve_base_url(settings)
-    if origin(destination) != origin(home):
-        raise ConfigError(
-            f"{held} is for {origin(home)} only, but the requests would go to "
-            f"{origin(destination)}: write that URL beside the key (in its provider, or "
-            "PRIVYX_UPSTREAM_URL beside PRIVYX_API_KEY), or define a provider for it under "
-            "'providers' with a key of its own and select it"
-        )
+    for base, kind in settings._homes or ((settings.provider.base_url, settings.provider.type),):
+        home = base or DEFAULT_BASE_URLS.get(kind, DEFAULT_BASE_URLS["generic"])
+        if origin(destination) != origin(home):
+            raise ConfigError(
+                f"{held} is for {origin(home)} only, but the requests would go to "
+                f"{origin(destination)}: write that URL beside the key (in its provider, or "
+                "PRIVYX_UPSTREAM_URL beside PRIVYX_API_KEY), or define a provider for it under "
+                "'providers' with a key of its own and select it"
+            )
 
 
 def resolve_origin(settings: Any) -> str:

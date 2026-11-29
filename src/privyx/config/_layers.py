@@ -308,7 +308,8 @@ def read_config(
         + unused
     )
     settings = _validated(_with_secrets(merged, agent, secrets), known, partial(_given, origins))
-    settings._home = resolved.home
+    settings._homes = resolved.homes
+    settings._provider_name = resolved.name
     return Loaded(settings, origins, warnings, layers)
 
 

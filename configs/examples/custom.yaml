@@ -5,13 +5,19 @@
 #
 # The transparent proxy forwards to the origin of `base_url` and keeps the
 # client's own path.  Requests on the paths in `proxy.routes` are masked.
-# A `privyx run` profile uses its own provider unless --provider picks one;
-# to send one profile there every time, set its `provider: router`
-# (agents.yaml).
+# `forward_client_auth: false` keeps the client's own login away from the
+# router: it receives the router's key, if `api_key` is set, and the headers
+# below.  Setting `api_key` to the router's own key (for example
+# `${ROUTER_API_KEY}`) sends that key in place of the client's.
+# The top-level `provider` serves every `privyx run` profile too, so
+# `run claude` and `run codex` use this router as well.  To keep one profile
+# on its own provider, set `agents.<name>.provider` there (agents.yaml).
 
 providers:
   router:
     base_url: https://router.example.com
+    forward_client_auth: false
+    # api_key: ${ROUTER_API_KEY}
     headers:
       x-custom-header: "value"   # sent with every request to the router, and nowhere else
 

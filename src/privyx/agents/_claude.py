@@ -145,6 +145,9 @@ class ClaudeAgent(Agent):
     name = "claude"
     metadata_keys = frozenset({"safeguards"})
 
+    def vendor_api(self, profile: str, command: str) -> str | None:
+        return "anthropic"
+
     def endpoint(self, launch: LaunchContext) -> Endpoint | None:
         # Its settings layers first; ANTHROPIC_BASE_URL in the environment after.
         found = endpoint(launch.environment, list(launch.argv))

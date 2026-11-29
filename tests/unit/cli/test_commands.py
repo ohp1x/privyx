@@ -1408,7 +1408,7 @@ def test_run_writes_nothing_to_the_tools_terminal(tmp_path: Path, log_file: bool
 
     assert result.stdout == "status 502\n"
     started = [line.split()[0] for line in result.stderr.splitlines()]
-    assert started == ["Privyx", "Running:", "ANTHROPIC_BASE_URL"]
+    assert started == ["Privyx", "Running:", "ANTHROPIC_BASE_URL", "provider"]
     if log_file:
         assert "no response from the upstream" in (tmp_path / "privyx.log").read_text()
 

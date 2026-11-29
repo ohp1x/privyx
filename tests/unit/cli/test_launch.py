@@ -310,6 +310,15 @@ def test_pi_serves_one_provider_with_an_upstream_or_own_credentials(settings: Se
     assert plan.run_token is None and "PRIVYX_PI_TOKEN" not in plan.environment
 
 
+def test_pi_under_a_router_names_its_profiles_model_provider() -> None:
+    """A router's ``generic`` type names no pi provider: the profile's model provider does."""
+    settings = Settings(provider={"base_url": "https://router.example.com"})
+    target = build_target(Settings().agents["pi"])
+    plan = build_launch_plan(target, ["--model", "x"], settings, 1234, ("PRIVYX_PI_BASE_URL",))
+    assert plan.provider == "generic"
+    assert plan.environment["PRIVYX_PI_PROVIDER"] == "anthropic"
+
+
 def test_pi_provider_from_env_from_serves_that_provider(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("MY_PI_PROVIDER", "deepseek")
     profile = AgentConfig(

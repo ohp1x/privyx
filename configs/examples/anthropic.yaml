@@ -4,6 +4,9 @@
 #   ANTHROPIC_BASE_URL=http://127.0.0.1:8000 claude    # or any Anthropic client
 #
 # `privyx run claude` needs no config for this: its profile picks Anthropic.
+# Every `privyx run` profile uses this provider too, so `privyx run codex` is
+# refused: this provider has no base_url and speaks Anthropic's API. Set
+# `agents.codex.provider: openai` (or a base_url here) to run Codex.
 
 provider: anthropic        # the built-in provider: https://api.anthropic.com
 # anthropic-version is added.  Optional: set PRIVYX_ANTHROPIC_API_KEY to send

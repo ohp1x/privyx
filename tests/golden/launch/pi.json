@@ -124,7 +124,7 @@
       "Command: pi -e <privyx>/agents/_pi/extension.js",
       "Type: pi",
       "Proxy: http://127.0.0.1:<auto> (transparent)",
-      "Provider: anthropic [defaults]",
+      "Provider: anthropic [CLI]",
       "Upstream: https://upstream.example.com/v1 [CLI]",
       "Routing: tool → http://127.0.0.1:<auto> → https://upstream.example.com",
       "Session: conversation [run defaults]",
@@ -140,7 +140,7 @@
       "Source arguments: CLI",
       "Environment injected:",
       "  PRIVYX_PI_BASE_URL=http://127.0.0.1:<auto> [defaults]",
-      "  PRIVYX_PI_PROVIDER=*** [defaults]"
+      "  PRIVYX_PI_PROVIDER=*** [CLI]"
     ],
     "launch": {
       "argv": [

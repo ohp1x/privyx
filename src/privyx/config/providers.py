@@ -3,12 +3,17 @@
 A config names upstream connections under ``providers`` and selects one with
 ``provider: NAME``, or defines one of its own with a mapping there (the
 inline one); a later layer's choice wins.  A profile selects its own with
-``agents.<p>.provider``, which ``privyx run`` uses whatever the config or the
-environment select at the top; ``--provider`` picks one over both.
+``agents.<p>.provider``: a choice at the top in a later layer replaces it, and
+one in the same layer does not.  A built-in profile's provider is the lowest
+choice of all, so a provider written at the top replaces it, and so does a URL
+written there.  A profile's own choice is moved, not replaced, by a URL written
+at the top: its provider's credential stays with its own URL.  ``--provider``
+picks one over everything.
 
-A credential (``api_key``, or any header) belongs to the definition it is
-written in, and goes only to the ``base_url`` that definition had when it
-was written, or to its type's default.  ``PRIVYX_API_KEY`` and the common
+A credential field (``api_key``, or one header) belongs to the definition it
+is written in, and goes only to the ``base_url`` that definition had when that
+field was written, or to its type's default.  A later layer that moves the URL
+without rewriting the field leaves the field where it was.  ``PRIVYX_API_KEY`` and the common
 ``provider`` mapping belong to the provider selected above the profiles; a
 profile that selects another one does not take them.  A destination from
 elsewhere (a profile's ``upstream``, a common ``base_url`` while a profile
@@ -49,6 +54,9 @@ _DESTINATION = (
 #: The provider types that had a key setting of their own on the provider.
 _TYPE_KEYS = ("openai", "anthropic", "google")
 
+#: The layers whose profiles are built in: their provider is the lowest choice.
+_BUILT_IN = ("defaults", "plugin defaults", "run defaults")
+
 #: Operators that issue placeholder tokens, which ``token.*`` shapes.
 TOKEN_OPERATORS = frozenset({"pseudonym", "hash", "encrypt"})
 
@@ -63,12 +71,15 @@ class Resolved:
     providers: dict[str, dict[str, Any]]
     #: Where requests go when that is not the provider's own ``base_url``.
     upstream_url: str
-    #: The ``base_url`` and ``type`` the credential was written with, if any.
-    home: tuple[str, str] | None
+    #: The ``base_url`` and ``type`` each credential field in use was written
+    #: with; empty when the provider holds none, and it goes to its own URL.
+    homes: tuple[tuple[str, str], ...] = ()
     #: Dotted setting paths, each with the layer that set it.
     sources: dict[str, str] = field(default_factory=dict)
     #: Settings that have no effect, said without their values.
     warnings: list[str] = field(default_factory=list)
+    #: The name of the provider in use, ``""`` for the inline one.
+    name: str = ""
 
 
 def resolve_provider(
@@ -93,11 +104,10 @@ def resolve_provider(
     """
     defs: dict[str, dict[str, Any]] = {"": {}}  # "" is the inline definition
     written: dict[str, dict[str, str]] = {"": {}}  # each definition's keys, and their layer
-    home: dict[str, tuple[str, str]] = {}
+    # Each definition's credential fields, and the base_url and type each was written with.
+    cred_home: dict[str, dict[str, tuple[str, str]]] = {}
     top = effective = ""
     named_at = ""
-    # Once the profile has chosen, a choice at the top no longer moves the run.
-    profiled = False
     dest: dict[str, Any] = {}
     dest_sources: dict[str, str] = {}
     # dest's URL is the profile's `upstream`: its provider's own URL does not replace it.
@@ -110,39 +120,53 @@ def resolve_provider(
                 dest.pop(key, None)
                 dest_sources.pop(key, None)
 
-    def edit(name: str, mapping: Mapping[str, Any], source: str) -> bool:
-        """Merge ``mapping`` into definition ``name``; whether it wrote a credential."""
+    def edit(name: str, mapping: Mapping[str, Any], source: str) -> tuple[list[str], list[str]]:
+        """Merge ``mapping`` into definition ``name``: the credential fields it wrote, and
+        those it emptied.  An emptied field no longer has the origin it was written with.
+        """
         defs[name] = merge(defs.get(name, {}), dict(mapping))
         paths = written.setdefault(name, {})
         for leaf in leaves(mapping):
             paths[".".join(leaf)] = source
-        return bool(mapping.get("api_key")) or bool(mapping.get("headers"))
+        wrote: list[str] = []
+        emptied: list[str] = []
+        if "api_key" in mapping:
+            (wrote if mapping["api_key"] else emptied).append("api_key")
+        headers = mapping.get("headers")
+        if isinstance(headers, dict):
+            for key, value in headers.items():
+                (wrote if value else emptied).append(f"headers.{key}")
+        for field_name in emptied:
+            cred_home.get(name, {}).pop(field_name, None)
+        return wrote, emptied
 
+    # Each top-level credential field, by the provider it was written for, and its layer.
+    carried: dict[str, dict[str, str]] = {}
     for source, data in layers:
-        keyed: set[str] = set()
+        keyed: dict[str, list[str]] = {}
         value = data.get("provider")
         own = source == profile_layer  # the profile's settings: its provider is theirs
         if isinstance(value, str) or (isinstance(value, dict) and "type" in value and not own):
             chosen = value if isinstance(value, str) else ""
             if not own:
                 top = chosen
-            if own or source == "CLI" or not profiled:
-                effective = chosen
-                named_at = source
-                dest, dest_sources, pinned = {}, {}, False
+            # A choice in a later layer replaces the profile's, a built-in one too.
+            effective = chosen
+            named_at = source
+            dest, dest_sources, pinned = {}, {}, False
         # The profile's own choice, above the layer's common one; the layer's
         # common URL below still sends it there, unless the profile has one too.
         projection = projections.get(source, {})
         if "provider" in projection:
             effective = str(projection["provider"])
             named_at = source
-            profiled = True
             dest, dest_sources, pinned = {}, {}, False
         for name, mapping in (data.get("providers") or {}).items():
             if not isinstance(mapping, dict):
                 continue
-            if edit(str(name), mapping, source):
-                keyed.add(str(name))
+            wrote, _ = edit(str(name), mapping, source)
+            if wrote:
+                keyed.setdefault(str(name), []).extend(wrote)
             if str(name) == effective:
                 settle(mapping)
         url = data.get("upstream_url")
@@ -150,9 +174,22 @@ def resolve_provider(
             mapping = dict(value) if isinstance(value, dict) else {}
             if url:
                 mapping["base_url"] = url
+            if not own and named_at in _BUILT_IN and _given(mapping, "base_url"):
+                # A built-in profile takes a destination written at the top, with its provider.
+                # Without a type of its own, that provider keeps the type the profile had.
+                kept = defs.get(effective, {}).get("type")
+                if kept and not _given(mapping, "type"):
+                    mapping["type"] = kept
+                effective, named_at = top, source
+                dest, dest_sources, pinned = {}, {}, False
             target = effective if own else top
-            if edit(target, mapping, source):
-                keyed.add(target)
+            wrote, emptied = edit(target, mapping, source)
+            if wrote:
+                keyed.setdefault(target, []).extend(wrote)
+            if not own:
+                carried.setdefault(target, {}).update(dict.fromkeys(wrote, source))
+                for field_name in emptied:
+                    carried.get(target, {}).pop(field_name, None)
             if target == effective:
                 # A later layer's URL at the top moves a profile's `upstream` too.
                 pinned = pinned and (own or not _given(mapping, "base_url"))
@@ -174,9 +211,11 @@ def resolve_provider(
             dest["base_url"] = projection["upstream"]
             dest_sources["base_url"] = source
             pinned = True
-        for name in keyed:
+        for name, fields in keyed.items():
             definition = defs[name]
-            home[name] = (str(definition.get("base_url") or ""), str(definition.get("type") or ""))
+            where = (str(definition.get("base_url") or ""), str(definition.get("type") or ""))
+            for field_name in fields:
+                cred_home.setdefault(name, {})[field_name] = where
 
     if effective not in defs:
         import difflib
@@ -205,11 +244,14 @@ def resolve_provider(
     if upstream:
         sources["upstream_url"] = dest_sources["base_url"]
     held = _held(definition)
-    owner = home.get(effective) if held else None
+    owners = _origins(cred_home.get(effective, {})) if held else ()
     warnings = []
     kind = str(definition.get("type") or "")
     typed = defs.get(kind, {}) if not effective and kind in _TYPE_KEYS else {}
-    if typed.get("api_key") and _reach(upstream or base, kind) == _reach(*home[kind]):
+    # The key copied from providers.<type> goes only to the origin it was written with;
+    # the headers the provider in use sends are checked on their own, below.
+    kind_key = cred_home.get(kind, {}).get("api_key")
+    if typed.get("api_key") and kind_key and _reach(upstream or base, kind) == _reach(*kind_key):
         # 0.2 sent provider.<type>_api_key (PRIVYX_<TYPE>_API_KEY) before
         # provider.api_key: kept where that key may go, until 0.4.0.
         if definition.get("api_key"):
@@ -221,20 +263,40 @@ def resolve_provider(
         )
         provider["api_key"] = typed["api_key"]
         sources["provider.api_key"] = written[kind]["api_key"]
-        owner = owner or home[kind]
+        owners = tuple(dict.fromkeys((*owners, kind_key)))
     elif not held and _held(typed):
         warnings.append(
             f"the key of provider {kind!r} is not sent: the provider in use is the top-level "
             f"one of type {kind!r}; select the named one with 'provider: {kind}', or give the "
             "top-level one a key of its own"
         )
+    for name, carried_fields in carried.items():
+        if name == effective or not carried_fields:
+            continue
+        where_set = f"providers.{name}" if name else "provider"
+        setting = ", ".join(
+            f"{where_set}.{field_name} from {src}"
+            for field_name, src in sorted(carried_fields.items())
+        )
+        if name:
+            advice = (
+                f"select {name!r} with 'provider' to send it, or give the key under the "
+                "provider in use"
+            )
+        else:
+            advice = "write its URL beside it (PRIVYX_UPSTREAM_URL) to send it"
+        warnings.append(
+            f"{setting} is not sent: the profile uses provider {effective!r} from {named_at}; "
+            f"{advice}"
+        )
     return Resolved(
         provider=provider,
         providers={name: definition for name, definition in defs.items() if name},
         upstream_url=upstream,
-        home=owner,
+        homes=owners,
         sources=sources,
         warnings=warnings,
+        name=effective,
     )
 
 
@@ -269,6 +331,11 @@ def origin(url: str) -> str:
 def _reach(base: str, kind: str) -> str:
     """The origin a provider of type ``kind`` with ``base_url`` ``base`` sends to."""
     return origin(base or DEFAULT_BASE_URLS.get(kind, DEFAULT_BASE_URLS["generic"]))
+
+
+def _origins(fields: Mapping[str, tuple[str, str]]) -> tuple[tuple[str, str], ...]:
+    """The distinct base URLs and types a definition's credential fields were written with."""
+    return tuple(dict.fromkeys(fields.values()))
 
 
 def _given(mapping: Mapping[str, Any], key: str) -> bool:
