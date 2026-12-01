@@ -310,13 +310,18 @@ def test_run_strips_base_path_and_follows_endpoint_with_path(
         build_launch_plan(codex, [], Settings(provider=conflict, upstream_url=ROUTER), 0, ())
 
 
-def test_run_dry_run_routes_grok_with_and_without_prefix(tmp_path: Path) -> None:
+def test_run_dry_run_routes_grok_with_and_without_prefix(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for name in ("GROK_CLI_CHAT_PROXY_BASE_URL", "GROK_XAI_API_BASE_URL", "XAI_API_KEY"):
+        monkeypatch.delenv(name, raising=False)
+
     def route(*config: str) -> str:
         result = CliRunner().invoke(cli, [*config, "run", "--dry-run", "grok"])
         assert result.exit_code == 0, result.output
         return next(line for line in result.output.splitlines() if line.startswith("Routing:"))
 
-    assert route().endswith("/v1 → https://api.x.ai")
+    assert route().endswith("/v1 → https://cli-chat-proxy.grok.com")
     config = tmp_path / "prefix.yaml"
     config.write_text("provider: {path_mapping: {mode: prefix}}")
-    assert route("-c", str(config)).endswith("/v1 → https://api.x.ai/v1")
+    assert route("-c", str(config)).endswith("/v1 → https://cli-chat-proxy.grok.com/v1")

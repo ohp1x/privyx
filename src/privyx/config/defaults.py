@@ -86,14 +86,16 @@ DEFAULT_AGENTS: dict[str, dict[str, object]] = {
         "provider": "ollama",
         "env_vars": ["OLLAMA_HOST"],
     },
-    # xAI's API is OpenAI-compatible, but not OpenAI's: Grok Build sends its
-    # own xAI key, and an OpenAI key of Privyx's stays with provider openai.
+    # A signed-in Grok Build sends the conversation to its chat proxy
+    # (GROK_CLI_CHAT_PROXY_BASE_URL). GROK_XAI_API_BASE_URL is only the public
+    # API, and only when an API key is set and no session is stored. An OpenAI
+    # key of Privyx's stays with provider openai; Grok sends its own credential.
     "grok": {
         "command": "grok",
         "type": "env",
         "provider": "xai",
-        "env_vars": ["GROK_XAI_API_BASE_URL"],
-        "endpoint_env": ["GROK_XAI_API_BASE_URL"],
+        "env_vars": ["GROK_CLI_CHAT_PROXY_BASE_URL", "GROK_XAI_API_BASE_URL"],
+        "endpoint_env": ["GROK_CLI_CHAT_PROXY_BASE_URL", "GROK_XAI_API_BASE_URL"],
         "base_path": "/v1",
     },
 }

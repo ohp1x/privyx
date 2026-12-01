@@ -33,6 +33,7 @@ ENDPOINTS = {
     "ANTHROPIC_BASE_URL": "https://anthropic.example.com",
     "OPENAI_BASE_URL": "https://openai.example.com/v1",
     "OPENAI_API_BASE": "https://aider.example.com/v1",
+    "XAI_API_KEY": "xai-" + "test-key",
     "GROK_XAI_API_BASE_URL": "https://grok.example.com/v1",
     "GOOGLE_GEMINI_BASE_URL": "https://gemini.example.com",
     "CODE_ASSIST_ENDPOINT": "https://code-assist.example.com",

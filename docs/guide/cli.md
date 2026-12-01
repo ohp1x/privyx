@@ -103,7 +103,7 @@ Known targets, and where each gets the proxy's URL:
 | `aider` | `openai` | `OPENAI_API_BASE`, `OPENAI_BASE_URL`, ending in `/v1` |
 | `pi` | `anthropic` | `-e` with an extension Privyx ships, which sets the `baseUrl` of pi's providers to `PRIVYX_PI_BASE_URL`: of each one, or only of the one named in `PRIVYX_PI_PROVIDER` (see [pi](#pi)) |
 | `opencode` | `anthropic` | `ANTHROPIC_BASE_URL` and `OPENAI_BASE_URL`, ending in `/v1`. For a model of OpenAI, add `--provider openai`. |
-| `grok` | `openai`, upstream `https://api.x.ai/v1` | `GROK_XAI_API_BASE_URL`, ending in `/v1`, used when Grok Build signs in with an API key (`XAI_API_KEY`) |
+| `grok` | `openai`, upstream `https://cli-chat-proxy.grok.com/v1` | `GROK_CLI_CHAT_PROXY_BASE_URL` and `GROK_XAI_API_BASE_URL`, both ending in `/v1`. A signed-in session uses the chat proxy. `https://api.x.ai/v1` is used only when `XAI_API_KEY` is set and `~/.grok/auth.json` has no session |
 | `gemini` | `google` | `GOOGLE_GEMINI_BASE_URL`, used when Gemini CLI signs in with an API key (`GEMINI_API_KEY`); also `CODE_ASSIST_ENDPOINT` and `GOOGLE_VERTEX_BASE_URL`, so the other sign-ins reach Privyx and are refused |
 | `ollama` | `generic`, upstream `http://127.0.0.1:11434` or the server `OLLAMA_HOST` names | `OLLAMA_HOST`. `ollama:<model>` runs `ollama run <model>`. |
 
@@ -134,7 +134,7 @@ native destinations before replacing the agent's endpoint with the proxy URL:
 | Codex | A custom provider's `base_url`; for the built-in OpenAI provider, `openai_base_url` in config or `-c` overrides. Codex does not read `OPENAI_BASE_URL` |
 | OpenAI CLI | `OPENAI_BASE_URL` |
 | Aider | `OPENAI_API_BASE`, then `OPENAI_BASE_URL` |
-| Grok | `GROK_XAI_API_BASE_URL` (takes precedence over the built-in profile's xAI default) |
+| Grok | `GROK_CLI_CHAT_PROXY_BASE_URL`, then `[endpoints] cli_chat_proxy_base_url` in `~/.grok/config.toml`, for a signed-in session or a launch without an API key. With `XAI_API_KEY` and no session, `GROK_XAI_API_BASE_URL` or `[endpoints] xai_api_base_url`. Either unset URL falls back to that mode's own default |
 | Gemini CLI | `GOOGLE_GEMINI_BASE_URL` for API-key mode |
 | Ollama | `OLLAMA_HOST` (takes precedence over the built-in profile's local default) |
 
