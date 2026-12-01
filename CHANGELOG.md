@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.3.3] - 2026-12-01
+
 ### Fixed
 
 - **CLI:** `privyx run grok` points `GROK_CLI_CHAT_PROXY_BASE_URL` at the proxy, so a signed-in Grok Build session is masked. Before, only `GROK_XAI_API_BASE_URL` was set, and a session ignores that variable and sends the conversation straight to the chat proxy. With no API key, or with a session in `~/.grok/auth.json`, the upstream is that chat proxy unless its URL is already configured. An `XAI_API_KEY` and no session still uses `https://api.x.ai/v1`
@@ -894,7 +896,8 @@ First release: the privacy pipeline, the streaming proxy, and the CLI that drive
 - **Proxy coverage:** Streams restore every non-delta event (`message_start`, `content_block_start`, finish/usage chunks, …) leaf by leaf, re-serializing only when something changed
 - **Detectors:** Presidio entity names are translated to the vocabulary the rest of Privyx speaks. Without this, `policy: strict` would drop every Presidio span — its allow-list holds `EMAIL`, not `EMAIL_ADDRESS` — and forward the PII untouched
 
-[Unreleased]: https://github.com/ohp1x/privyx/compare/v0.3.2...HEAD
+[Unreleased]: https://github.com/ohp1x/privyx/compare/v0.3.3...HEAD
+[0.3.3]: https://github.com/ohp1x/privyx/compare/v0.3.2...v0.3.3
 [0.3.2]: https://github.com/ohp1x/privyx/compare/v0.3.1...v0.3.2
 [0.3.1]: https://github.com/ohp1x/privyx/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/ohp1x/privyx/compare/v0.2.3...v0.3.0
