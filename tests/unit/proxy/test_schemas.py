@@ -954,6 +954,136 @@ async def test_dlp_check_refuses_a_masked_value_sent_elsewhere() -> None:
         await transform_request(payload, engine, await _session(engine))
 
 
+def _tool_output(output: str, **request: Any) -> dict[str, Any]:
+    call = {"type": "function_call_output", "call_id": "call_1", "output": output}
+    return {"input": [{"role": "user", "content": "hi"}, call], **request}
+
+
+def _tool_with(schema: dict[str, Any]) -> dict[str, Any]:
+    parameters = {"type": "object", "properties": {"mode": {"type": "string", **schema}}}
+    return {"type": "function", "name": "lookup", "parameters": parameters}
+
+
+@pytest.mark.parametrize(
+    "request_options",
+    [
+        {"reasoning": {"summary": "auto"}},
+        {"tool_choice": "auto"},
+        {"tool_choice": {"type": "auto"}},
+        {"truncation": "auto", "service_tier": "auto"},
+        {"tools": [_tool_with({"default": "auto"})]},
+        {"tools": [_tool_with({"enum": ["auto", "fixed"]})]},
+    ],
+)
+@pytest.mark.parametrize(
+    "output",
+    [
+        "DB_PASSWORD=auto",
+        "anchor:\n  type: hmac\n  secret: auto\n",
+        "    12\tanchor.secret: auto",
+        "config.yaml:12:anchor.secret: auto",
+        "+PRIVYX_ANCHOR_SECRET=auto",
+        "Use `anchor.secret: auto` or `PRIVYX_ANCHOR_SECRET=auto`.",
+    ],
+)
+async def test_dlp_check_passes_an_option_word_that_was_also_masked(
+    output: str, request_options: dict[str, Any]
+) -> None:
+    engine = _dlp_engine()
+    masked = await transform_request(
+        _tool_output(output, **request_options),
+        engine,
+        await _session(engine),
+        dialect=_dialect("responses"),
+    )
+    assert masked["input"][1]["output"] == output.replace("auto", "<PRIVYX_SECRET_1>")
+    assert {key: masked[key] for key in request_options} == request_options
+
+
+async def test_dlp_check_passes_a_role_that_was_also_masked() -> None:
+    engine = _dlp_engine()
+    masked = await transform_request(
+        _tool_output("DB_PASSWORD=user"),
+        engine,
+        await _session(engine),
+        dialect=_dialect("responses"),
+    )
+    assert masked["input"][0]["role"] == "user"
+    assert masked["input"][1]["output"] == "DB_PASSWORD=<PRIVYX_SECRET_1>"
+
+
+@pytest.mark.parametrize(
+    ("secret", "leaked"),
+    [
+        # a value that is no option word, wherever it is
+        ("hunter2", {"reasoning": {"summary": "hunter2"}}),
+        ("hunter2", {"tool_choice": "hunter2"}),
+        ("hunter2", {"tools": [_tool_with({"default": "hunter2"})]}),
+        ("hunter2", {"input": [{"role": "hunter2", "content": "DB_PASSWORD=hunter2"}]}),
+        # an option word that is no option: a key, part of a text, nested, the client's own
+        ("auto", {"reasoning": {"auto": "auto"}}),
+        ("auto", {"reasoning": {"summary": "auto blue"}}),
+        ("auto", {"text": {"format": {"name": "auto"}}}),
+        ("auto", {"tool_choice": {"type": "allowed_tools", "tools": ["auto"]}}),
+        ("auto", {"user": "auto"}),
+        ("auto", {"metadata": {"summary": "auto", "tool_choice": "auto"}}),
+        ("auto", {"input": [{"role": "auto", "content": "DB_PASSWORD=auto"}]}),
+        ("user", {"reasoning": {"summary": "user"}}),
+        ("user", {"metadata": {"role": "user"}}),
+    ],
+)
+async def test_dlp_check_refuses_a_masked_value_that_is_no_option(
+    secret: str, leaked: dict[str, Any]
+) -> None:
+    engine = _dlp_engine()
+    payload = {**_tool_output(f"DB_PASSWORD={secret}"), **leaked}
+    with pytest.raises(LeakError):
+        await transform_request(
+            payload, engine, await _session(engine), dialect=_dialect("responses")
+        )
+
+
+async def test_dlp_check_masks_an_option_word_in_tool_arguments() -> None:
+    engine = _dlp_engine()
+    call = {"type": "tool_use", "id": "t1", "name": "run", "input": {"tool_choice": "auto"}}
+    payload = {
+        "messages": [
+            {"role": "user", "content": "DB_PASSWORD=auto"},
+            {"role": "assistant", "content": [call]},
+        ],
+        "tool_choice": {"type": "auto"},
+    }
+    masked = await transform_request(
+        payload, engine, await _session(engine), dialect=_dialect("anthropic")
+    )
+    [block] = masked["messages"][1]["content"]
+    assert block["input"] == {"tool_choice": "<PRIVYX_SECRET_1>"}
+    assert masked["tool_choice"] == {"type": "auto"}
+
+
+@pytest.mark.parametrize(
+    "item",
+    [
+        {
+            "type": "function_call_output",
+            "call_id": "call-XYZxVldTTXBlcUdVbWNTbGVsNTlrWmpj-7",
+            "output": "done",
+        },
+        {"type": "reasoning", "encrypted_content": "K57VopL1wgYN9aw0BkmyO4uCe8gM2w+7+0H5Pp4G"},
+    ],
+)
+async def test_dlp_check_refuses_secret_fragments_in_client_supplied_fields(
+    item: dict[str, Any],
+) -> None:
+    engine = _dlp_engine()
+    payload = {"input": [{"role": "user", "content": "DB_PASSWORD=7"}, item]}
+
+    with pytest.raises(LeakError):
+        await transform_request(
+            payload, engine, await _session(engine), dialect=_dialect("responses")
+        )
+
+
 async def test_dlp_check_looks_in_masked_headers_and_params_but_not_auth() -> None:
     engine = _dlp_engine()
     sid = await _session(engine)

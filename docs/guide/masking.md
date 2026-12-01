@@ -399,7 +399,12 @@ The check covers values that were detected somewhere in the request, not
 values no detector found, and not the placeholders that replaced them. The credential headers (`Authorization`,
 `x-api-key`, `api-key`, `x-goog-api-key`) are not checked, nor are the tool
 names the request declares, where a tool is named or called: they go out as
-declared, so `acme` in `mcp__acme__search` does not refuse the request. A value that starts or ends with a letter or digit
+declared, so `acme` in `mcp__acme__search` does not refuse the request. Nor is a word the
+model APIs define, where it stands alone as a request option
+(`reasoning.summary: auto`, `tool_choice: auto`), a message's `role`, or a value
+in a tool's schema (`default: auto`): after `DB_PASSWORD=auto`, it is still sent
+as it is. Elsewhere, as in metadata or tool arguments, it counts like any other
+value. A value that starts or ends with a letter or digit
 must stand as a whole word to count (`Bob` is not found in `Bobby`). When
 `detector.underscore_separates_words` is on, as by default, `_` separates words
 here too (`Bob` is found in `DB_Bob`). A credential of 8 or more characters
