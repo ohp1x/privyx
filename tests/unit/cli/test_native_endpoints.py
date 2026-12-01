@@ -22,6 +22,14 @@ def isolated_settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
     monkeypatch.delenv("ANTHROPIC_BASE_URL", raising=False)
+    # A `privyx run grok` parent sets these; a default plan must not follow them.
+    for name in (
+        "GROK_CLI_CHAT_PROXY_BASE_URL",
+        "GROK_XAI_API_BASE_URL",
+        "XAI_API_KEY",
+        "GROK_CODE_XAI_API_KEY",
+    ):
+        monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr("privyx.agents._claude._managed_root", lambda: tmp_path / "managed")
 
 
@@ -166,7 +174,7 @@ def test_claude_non_endpoint_settings_keep_environment_routing(
     [
         ("openai", "OPENAI_BASE_URL", "/v1"),
         ("aider", "OPENAI_API_BASE", "/v1"),
-        ("grok", "GROK_XAI_API_BASE_URL", "/v1"),
+        ("grok", "GROK_CLI_CHAT_PROXY_BASE_URL", "/v1"),
         ("gemini", "GOOGLE_GEMINI_BASE_URL", ""),
         ("ollama", "OLLAMA_HOST", ""),
     ],
@@ -185,7 +193,7 @@ def test_environment_endpoints_override_preset_defaults(
     [
         ("openai", "OPENAI_BASE_URL", "/v1"),
         ("aider", "OPENAI_API_BASE", "/v1"),
-        ("grok", "GROK_XAI_API_BASE_URL", "/v1"),
+        ("grok", "GROK_CLI_CHAT_PROXY_BASE_URL", "/v1"),
         ("gemini", "GOOGLE_GEMINI_BASE_URL", ""),
         ("ollama", "OLLAMA_HOST", ""),
     ],
@@ -236,6 +244,72 @@ def test_endpoint_env_names_what_a_profile_follows(
     result = CliRunner().invoke(cli, ["-c", str(config), "run", "--dry-run", "own"])
     assert result.exit_code == 0, result.output
     assert "Upstream: " + upstream in result.output
+
+
+def test_grok_without_a_key_uses_the_chat_proxy(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("GROK_XAI_API_BASE_URL", "https://api.example.com/v1")
+    result = CliRunner().invoke(cli, ["run", "--dry-run", "grok"])
+    assert result.exit_code == 0, result.output
+    assert "Upstream: https://cli-chat-proxy.grok.com/v1" in result.output
+    assert "GROK_CLI_CHAT_PROXY_BASE_URL=http://127.0.0.1:" in result.output
+    assert "GROK_XAI_API_BASE_URL=http://127.0.0.1:" in result.output
+
+
+def test_grok_api_key_without_a_session_uses_the_public_api(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("XAI_API_KEY", "xai-" + "test-key")
+    result = CliRunner().invoke(cli, ["run", "--dry-run", "grok"])
+    assert result.exit_code == 0, result.output
+    assert "Upstream: https://api.x.ai/v1" in result.output
+
+
+def test_grok_session_outranks_the_public_api_variable(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("XAI_API_KEY", "xai-" + "test-key")
+    monkeypatch.setenv("GROK_XAI_API_BASE_URL", "https://router.example.com/v1")
+    auth = home / ".grok" / "auth.json"
+    auth.parent.mkdir()
+    auth.write_text('{"account": {"auth_mode": "oidc"}}')
+    result = CliRunner().invoke(cli, ["run", "--dry-run", "grok"])
+    assert result.exit_code == 0, result.output
+    assert "Upstream: https://cli-chat-proxy.grok.com/v1" in result.output
+    assert "router.example.com" not in result.output
+
+
+def test_grok_follows_the_chat_proxy_url_from_its_config(home: Path) -> None:
+    config = home / ".grok" / "config.toml"
+    config.parent.mkdir()
+    config.write_text('[endpoints]\ncli_chat_proxy_base_url = "https://proxy.example.com/v1"\n')
+    result = CliRunner().invoke(cli, ["run", "--dry-run", "grok"])
+    assert result.exit_code == 0, result.output
+    assert "Upstream: https://proxy.example.com/v1" in result.output
+
+
+def test_grok_chat_proxy_variable_outranks_its_config(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = home / ".grok" / "config.toml"
+    config.parent.mkdir()
+    config.write_text('[endpoints]\ncli_chat_proxy_base_url = "https://proxy.example.com/v1"\n')
+    monkeypatch.setenv("GROK_CLI_CHAT_PROXY_BASE_URL", "https://env.example.com/v1")
+    result = CliRunner().invoke(cli, ["run", "--dry-run", "grok"])
+    assert result.exit_code == 0, result.output
+    assert "Upstream: https://env.example.com/v1" in result.output
+
+
+def test_grok_api_key_ignores_a_configured_chat_proxy(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("XAI_API_KEY", "xai-" + "test-key")
+    config = home / ".grok" / "config.toml"
+    config.parent.mkdir()
+    config.write_text('[endpoints]\ncli_chat_proxy_base_url = "https://proxy.example.com/v1"\n')
+    result = CliRunner().invoke(cli, ["run", "--dry-run", "grok"])
+    assert result.exit_code == 0, result.output
+    assert "Upstream: https://api.x.ai/v1" in result.output
+    assert "proxy.example.com" not in result.output
 
 
 @pytest.mark.parametrize("override", [["--upstream", "https://explicit.example.com"], []])
