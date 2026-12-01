@@ -56,6 +56,7 @@ setup.
 
 | Extra | Installs | Needed for |
 |---|---|---|
+| `zstd` | zstandard | decode Zstandard-compressed requests on masking routes |
 | `sqlite` | aiosqlite | [`vault.type: sqlite`](sessions.md#vault-backends) |
 | `redis` | redis | [`vault.type: redis`](sessions.md#vault-backends) |
 | `presidio` | Presidio, spaCy | the [`presidio` detector](detection.md#presidio) |

@@ -129,7 +129,7 @@ curl http://localhost:8000/v1/chat/completions \
   -d '{"model": "gpt-4o-mini", "messages": [{"role": "user", "content": "hi"}]}'
 ```
 
-A compressed request body causes the same answer.
+A `gzip`, `deflate`, or `zstd` body must contain one complete stream or frame with no trailing bytes. Privyx decompresses it up to 32 MiB and masks the resulting JSON object. Invalid compressed bodies and unsupported encodings return the same error. Install the `zstd` extra to accept Zstandard bodies.
 
 An embeddings or legacy completions request that sends token ids instead of
 text is refused the same way, since Privyx cannot scan ids. LangChain's

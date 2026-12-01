@@ -10,14 +10,18 @@ actually received.
 from __future__ import annotations
 
 import asyncio
+import gzip
 import io
 import json
 import logging
+import sys
+import zlib
 from collections.abc import AsyncIterator
 from typing import Any
 
 import httpx
 import pytest
+import zstandard
 
 from privyx.agents import builtin_metadata
 from privyx.anchors import HMACAnchor
@@ -374,6 +378,149 @@ async def test_responses_forwards_an_option_word_that_was_also_masked() -> None:
     [body] = sent
     assert body["input"][0]["output"] == "anchor:\n  secret: <PRIVYX_SECRET_1>\n"
     assert body["reasoning"] == {"summary": "auto"}
+
+
+async def test_zstd_without_decoder_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    capture: list[httpx.Request] = []
+    proxy = Pipeline(_engine(), origin="https://up.test", client=_mock_client(capture))
+    compressed = _compress("zstd", b'{"input":"hello"}')
+    monkeypatch.setitem(sys.modules, "zstandard", None)
+    result = await proxy.handle(
+        Exchange(
+            method="POST",
+            path="v1/responses",
+            headers={"content-encoding": "zstd"},
+            body=compressed,
+        )
+    )
+    assert result.status_code == 400
+    assert not capture
+
+
+def _compress(encoding: str, raw: bytes) -> bytes:
+    if encoding == "gzip":
+        return gzip.compress(raw)
+    if encoding == "deflate":
+        return zlib.compress(raw)
+    return zstandard.ZstdCompressor(write_content_size=False, write_checksum=True).compress(raw)
+
+
+@pytest.mark.parametrize("encoding", ["gzip", "deflate", "zstd"])
+async def test_a_compressed_json_body_is_decoded_and_masked(encoding: str) -> None:
+    capture: list[httpx.Request] = []
+    engine = _engine()
+    engine.dlp_check = True
+    # The incoming encoding is not forwarded, even when the body masks that word.
+    proxy = Pipeline(engine, origin="https://up.test", client=_mock_client(capture))
+    raw = json.dumps(
+        {"messages": [{"role": "user", "content": f"DB_PASSWORD={encoding}\nmail {EMAIL}"}]}
+    ).encode()
+
+    result = await proxy.handle(
+        Exchange(
+            method="POST",
+            path="v1/chat/completions",
+            headers={"content-type": "application/json", "content-encoding": encoding},
+            body=_compress(encoding, raw),
+        )
+    )
+
+    assert result.status_code == 200
+    sent = capture[-1]
+    assert "content-encoding" not in {name.lower() for name in sent.headers}
+    forwarded = sent.content.decode()
+    assert EMAIL not in forwarded
+    assert encoding not in forwarded
+    assert json.loads(forwarded)["messages"][-1]["role"] == "user"
+
+
+@pytest.mark.parametrize("encoding", ["gzip", "deflate", "zstd"])
+@pytest.mark.parametrize("malformation", ["truncated", "trailing data"])
+async def test_a_malformed_compression_stream_is_never_forwarded(
+    encoding: str, malformation: str
+) -> None:
+    capture: list[httpx.Request] = []
+    proxy = Pipeline(_engine(), origin="https://up.test", client=_mock_client(capture))
+    raw = json.dumps({"messages": [{"role": "user", "content": "hello"}]}).encode()
+    compressed = _compress(encoding, raw)
+    body = compressed[:-1] if malformation == "truncated" else compressed + b"extra"
+
+    result = await proxy.handle(
+        Exchange(
+            method="POST",
+            path="v1/chat/completions",
+            headers={"content-type": "application/json", "content-encoding": encoding},
+            body=body,
+        )
+    )
+
+    assert result.status_code == 400
+    assert json.loads(result.body)["error"]["type"] == "privyx_invalid_request"
+    assert not capture
+
+
+@pytest.mark.parametrize("raw", [b"[]", b""])
+async def test_a_compressed_body_that_is_not_an_object_is_never_forwarded(raw: bytes) -> None:
+    capture: list[httpx.Request] = []
+    proxy = Pipeline(_engine(), origin="https://up.test", client=_mock_client(capture))
+
+    result = await proxy.handle(
+        Exchange(
+            method="POST",
+            path="v1/chat/completions",
+            headers={"content-type": "application/json", "content-encoding": "zstd"},
+            body=zstandard.ZstdCompressor().compress(raw),
+        )
+    )
+
+    assert result.status_code == 400
+    assert json.loads(result.body)["error"]["type"] == "privyx_invalid_request"
+    assert not capture
+
+
+@pytest.mark.parametrize("write_content_size", [False, True])
+async def test_a_compressed_body_past_the_decode_limit_is_never_forwarded(
+    monkeypatch: pytest.MonkeyPatch, write_content_size: bool
+) -> None:
+    monkeypatch.setattr("privyx.proxy._pipeline._MAX_DECODED_BODY", 2048)
+    capture: list[httpx.Request] = []
+    proxy = Pipeline(_engine(), origin="https://up.test", client=_mock_client(capture))
+    raw = json.dumps({"messages": [{"role": "user", "content": "a" * 4000}]}).encode()
+    # A 1 KiB window fits under the cap, so only the decoded length can refuse it.
+    params = zstandard.ZstdCompressionParameters.from_level(
+        1, window_log=10, write_content_size=write_content_size
+    )
+    body = zstandard.ZstdCompressor(compression_params=params).compress(raw)
+
+    result = await proxy.handle(
+        Exchange(
+            method="POST",
+            path="v1/chat/completions",
+            headers={"content-type": "application/json", "content-encoding": "zstd"},
+            body=body,
+        )
+    )
+
+    assert result.status_code == 400
+    assert not capture
+
+
+async def test_an_unsupported_content_encoding_is_never_forwarded() -> None:
+    capture: list[httpx.Request] = []
+    proxy = Pipeline(_engine(), origin="https://up.test", client=_mock_client(capture))
+    raw = json.dumps({"messages": [{"role": "user", "content": "hi"}]}).encode()
+
+    result = await proxy.handle(
+        Exchange(
+            method="POST",
+            path="v1/chat/completions",
+            headers={"content-type": "application/json", "content-encoding": "br"},
+            body=raw,
+        )
+    )
+
+    assert result.status_code == 400
+    assert not capture
 
 
 def _codex_metadata() -> str:

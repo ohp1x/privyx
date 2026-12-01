@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Fixed
 
 - **CLI:** `privyx run grok` points `GROK_CLI_CHAT_PROXY_BASE_URL` at the proxy, so a signed-in Grok Build session is masked. Before, only `GROK_XAI_API_BASE_URL` was set, and a session ignores that variable and sends the conversation straight to the chat proxy. With no API key, or with a session in `~/.grok/auth.json`, the upstream is that chat proxy unless its URL is already configured. An `XAI_API_KEY` and no session still uses `https://api.x.ai/v1`
+- **Proxy:** decode and mask a complete `gzip`, `deflate`, or `zstd` request body up to 32 MiB. The proxy sends plain JSON and removes the compression header before checking for leaks. `zstd` needs the `zstd` extra
 - **Proxy:** the leak check no longer refuses a request because a masked value is also the word of an API option, such as `auto` of `anchor.secret: auto` in tool output and `reasoning.summary: auto`. The masked value stays masked
 
 ## [0.3.2] - 2026-11-29
