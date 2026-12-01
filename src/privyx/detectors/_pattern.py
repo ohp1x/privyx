@@ -8,13 +8,14 @@ heuristics.
 
 from __future__ import annotations
 
+import bisect
 import ipaddress
 import logging
 import re
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from typing import Any
 
-from privyx.core import ConfigError, Detection
+from privyx.core import SECRET_TYPES, ConfigError, Detection, Span
 from privyx.detectors import _catalog as catalog
 
 #: The phone pattern accepts an optional ``+<country>`` prefix and 2-3 groups
@@ -97,6 +98,11 @@ _SECRET_TYPE_NAMES: tuple[str, ...] = (
 )
 _SECRET_TYPE_NAMES_SET: frozenset[str] = frozenset(_SECRET_TYPE_NAMES)
 
+_SECRET_NAME = r"""(?P<name>
+    (?: passw(?:or)?d | passphrase | pwd | pass(?![a-z]) | secret(?![a-z]) | token(?![a-z])
+      | api[_-]?key | access[_-]?key | private[_-]?key | (?-i:_KEY) | credentials? )
+    [\w.-]{0,40}? )"""
+
 #: A value assigned to a secret-looking name: ``.env``, shell, YAML, JSON, PHP,
 #: JS/Python, query strings, CLI flags.  Simple ``str`` / ``string`` annotations
 #: are allowed before an assignment. Quoted, up to the closing quote (including
@@ -110,10 +116,9 @@ _SECRET_TYPE_NAMES_SET: frozenset[str] = frozenset(_SECRET_TYPE_NAMES)
 SECRET_PATTERN = (
     r"""(?ix)
 (?P<flag> --(?:\w{1,40}-)*?(?:require)? )?
-(?P<name>
-    (?: passw(?:or)?d | passphrase | pwd | pass(?![a-z]) | secret(?![a-z]) | token(?![a-z])
-      | api[_-]?key | access[_-]?key | private[_-]?key | (?-i:_KEY) | credentials? )
-    [\w.-]{0,40}? )
+"""
+    + _SECRET_NAME
+    + r"""
 ["']? [ \t]* (?: :[ \t]*(?:str|string)[ \t]*(?==) )?
 (?P<sep> => | := | [:=](?!=) | (?(flag)[ \t]+|(?!)) ) [ \t]*
 (?: (?:[rubf]|[bf]r|r[bf])? (?> (?P<triple> \"{3} | '{3} ) | (?P<q>["'`]) )
@@ -386,6 +391,102 @@ def _secret_matches(pattern: re.Pattern[str], text: str, check: Check) -> Iterat
             pos = match.end()
 
 
+#: What comes before the name in a line of YAML or shell that assigns a secret.
+_LINE_START = re.compile(r"[ \t]*(?:-[ \t]+)?(?:export[ \t]+)?[\w.-]*")
+
+
+def _starts_line(match: re.Match[str]) -> bool:
+    """Whether a line of YAML or shell starts with the name of ``match``."""
+    start = match.start()
+    _, newline, line = match.string[max(0, start - 80) : start].rpartition("\n")
+    return bool(newline or start <= 80) and _LINE_START.fullmatch(line) is not None
+
+
+#: The rest of a value SECRET cuts at a character that may also end one, as in
+#: ``f(token=x, y)``: of an unquoted value to the end of a YAML line, of one to
+#: the end of a shell word, and of a quoted one to the end of a shell word
+#: (``"hunter2"-x9``).  No brackets or quotes, so what follows in code is not it.
+_YAML_REST = re.compile(
+    r"""(?P<value>[,#&][^\s"'`;(){}\[\]<>]*+)(?<!,)(?=[ \t]*(?:\r?\n|\Z)|[ \t]+\#)"""
+)
+_SHELL_REST = re.compile(r"""(?P<value>[,#][^\s"'`;&|(){}\[\]<>]*+)(?<!,)(?=[\s;&|]|\Z)""")
+_QUOTED_REST = re.compile(r"""(?P<value>[\w-][^\s"'`;&|(){}\[\]<>$\\]*+)(?<!,)(?=[\s;&|]|\Z)""")
+
+
+def _secret_rest(match: re.Match[str]) -> re.Match[str] | None:
+    """The rest of the value of a SECRET ``match``, if the match cuts it.
+
+    Only where a line starts with the name, as in YAML and shell: elsewhere the
+    quote may close a string of code (``"API_KEY="+key``), and a comma the value.
+    """
+    if not _starts_line(match):
+        return None
+    text, sep = match.string, match["sep"]
+    begin, end = match.span("value")
+    tight = sep == "=" and not text[match.start("sep") - 1].isspace()
+    if quote := match["q"]:
+        # Right after the `=`, so not a string with a prefix, and closed.
+        opened = quote != "`" and begin == match.end("sep") + 1
+        if not tight or not opened or not text.startswith(quote, end):
+            return None
+        rest = _QUOTED_REST.match(text, end + 1)
+    elif tight and begin == match.end("sep"):
+        rest = _SHELL_REST.match(text, end)
+    elif sep == ":" and begin > match.end("sep"):
+        rest = _YAML_REST.match(text, end)
+    else:
+        return None
+    return rest if rest is not None and any(char.isalnum() for char in rest[0]) else None
+
+
+#: A quoted value on the line after a quoted JSON key, unless it is a key itself.
+_SECRET_NEXT_LINE = re.compile(
+    rf"""(?ix) {_SECRET_NAME} ["'] : [ \t]* \r?\n \s*+
+(?P<q>["']) (?P<value>(?:\\.|(?!(?P=q))[^\r\n\\])++) (?=(?P=q)(?!\s*:))"""
+)
+
+#: A YAML block whose lines are single words, so not one that holds a document
+#: or prose.
+_SECRET_BLOCK = re.compile(
+    rf"""(?ix) {_SECRET_NAME} : [ \t]+ [|>][-+]? (?:[ \t]*+\r?\n)++
+(?P<indent>[ \t]++) (?! [\s"'`,;&\#(){{}}\[\]<>] | \$[{{(] )
+(?P<value>\S++(?<!:) (?:(?:[ \t]*+\r?\n)++ (?P=indent) [ \t]*+ \S++(?<!:))*+)
+(?= (?:[ \t]*+\r?\n)*+ (?!(?P=indent)) (?:(?<=\n)|[ \t]*\Z) )"""
+)
+
+#: The colon both have after the name, which is at most 52 characters long with
+#: its quote: few lines end like this, so only there is a name searched.
+_VALUE_BELOW = re.compile(r":[ \t]*+(?:[|>][-+]?[ \t]*+)?\r?\n")
+
+
+def _secret_below(text: str, check: Check) -> Iterator[re.Match[str]]:
+    """The secrets written on the lines below their name, that pass ``check``."""
+    end = 0
+    for line in _VALUE_BELOW.finditer(text):
+        colon = line.start()
+        for candidate in _SECRET_START.finditer(text, max(0, colon - 52), colon):
+            match = _SECRET_NEXT_LINE.match(text, candidate.start())
+            if match is None:
+                match = _SECRET_BLOCK.match(text, candidate.start())
+                if match is None or not _starts_line(match):
+                    continue
+            # A name can start inside another: `passwordtoken`.
+            if match.end() > end and check(match):
+                yield match
+                end = match.end()
+
+
+def _apart(matches: list[re.Match[str]], spans: list[Span]) -> Iterator[re.Match[str]]:
+    """The ``matches`` whose value overlaps none of ``spans``."""
+    taken = Detection(spans).merged().spans
+    starts = [span.start for span in taken]
+    for match in matches:
+        start, end = match.span("value")
+        before = bisect.bisect_left(starts, end)
+        if not before or taken[before - 1].end <= start:
+            yield match
+
+
 Check = Callable[[re.Match[str]], bool]
 
 
@@ -487,10 +588,16 @@ def _detect(
     of its context words nearby, if it has any.
     """
     detection = Detection()
+    more: list[re.Match[str]] = []
+    more_context: frozenset[str] | None = None
     for entity, pattern, check, context in compiled:
         has_value = "value" in pattern.groupindex
+        matches: Iterable[re.Match[str]]
         if check is not None and entity == "SECRET" and pattern.pattern == SECRET_PATTERN:
-            matches = _secret_matches(pattern, text, check)
+            matches = secrets = list(_secret_matches(pattern, text, check))
+            more = [rest for match in secrets if (rest := _secret_rest(match)) is not None]
+            more += _secret_below(text, check)
+            more_context = context
             check = None  # already applied
         elif check is not None and entity in _SEARCH_INSIDE:
             matches = _checked_matches(pattern, text, check, _SEARCH_INSIDE[entity])
@@ -507,6 +614,12 @@ def _detect(
             if context and not catalog.near(text, start, end, context):
                 continue
             detection.add(start, end, entity, match[group])
+    # A credential found inside one stays a value of its own, whose copies are masked.
+    found = [span for span in detection.spans if span.entity_type in SECRET_TYPES]
+    for match in _apart(more, found):
+        start, end = match.span("value")
+        if not more_context or catalog.near(text, start, end, more_context):
+            detection.add(start, end, "SECRET", match["value"])
     return detection
 
 

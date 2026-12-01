@@ -159,6 +159,18 @@ to a name such as `password`, `token`, `secret`, `api_key`, or an upper-case
 - a placeholder or punctuation: `sk-...`, `${API_KEY:-}`, `**Token:**`;
 - a sentence after a colon, as in a docstring: `api_key: When set, …`.
 
+Without quotes, a value ends at whitespace or at a character that ends one in
+code and query strings, such as `,` in `login(token=x, user=y)`. Where a line
+starts with the name, as in YAML and shell, the rest is masked too, as a token
+of its own:
+
+- `DB_PASSWORD: hunter2,blue`, after `,`, `#`, or `&`, up to the end of the line;
+- `DB_PASSWORD=hunter2,blue`, after `,` or `#`, and `DB_PASSWORD="hunter2"-blue`,
+  up to the end of the shell word.
+
+A value can also be on the lines below its name: in quotes, after a quoted JSON
+key, or in a YAML block (`password: |`) whose lines are single words.
+
 In JSON, such as tool arguments or `privyx mask -f json`, the key is the name:
 the string in `{"password": "hunter2"}` is masked too. A number is checked
 alone, so `{"password": 123456}` is not.

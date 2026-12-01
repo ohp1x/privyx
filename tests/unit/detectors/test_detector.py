@@ -318,6 +318,90 @@ def test_a_secret_assigned_inside_a_value_that_is_none_is_masked(text: str) -> N
     assert [(s.entity_type, s.text) for s in found.spans] == [("SECRET", "s3cr3tV4lue42")]
 
 
+@pytest.mark.parametrize(
+    ("text", "secrets"),
+    [
+        # The rest of an unquoted value, up to the end of the line or the shell word
+        ("DB_PASSWORD: hunter2-x9,blue", ["hunter2-x9", ",blue"]),
+        ("db:\n  password: hunter2-x9,blue # old\n", ["hunter2-x9", ",blue"]),
+        ("- token: hunter2-x9#blue,7&red\r\n", ["hunter2-x9", "#blue,7&red"]),
+        ("DB_PASSWORD=hunter2-x9,blue ./run", ["hunter2-x9", ",blue"]),
+        ("export API_TOKEN=hunter2-x9#blue;ls", ["hunter2-x9", "#blue"]),
+        # ... and of a quoted one
+        ('DB_PASSWORD="hunter2-x9"-blue', ["hunter2-x9", "-blue"]),
+        ("export DB_PASSWORD='hunter2-x9'blue ./run", ["hunter2-x9", "blue"]),
+        # A JSON value on the line after its key
+        ('{"db_password":\n"hunter2-x9"}', ["hunter2-x9"]),
+        ('{\r\n  "db_password":\r\n\r\n    "hunter2 \\"x9,"\r\n}', ['hunter2 \\"x9,']),
+        ("{'db_password':\n    'hunter2-x9'}", ["hunter2-x9"]),
+        # A YAML block
+        ("db_password: |\n  hunter2-x9\n", ["hunter2-x9"]),
+        ("db_password: |\n  hunter2-x9", ["hunter2-x9"]),
+        ("- db_password: >-\n    hunter2,x9\n  user: bob\n", ["hunter2,x9"]),
+        ("token: |-\r\n\r\n  aGVs\r\n  bG8=\r\nuser: bob\r\n", ["aGVs\r\n  bG8="]),
+    ],
+)
+def test_the_whole_value_of_a_secret_is_masked(text: str, secrets: list[str]) -> None:
+    detection = RegexDetector().detect_sync(text, Context()).merged(text)
+    assert [(s.entity_type, s.text) for s in detection.spans] == [("SECRET", s) for s in secrets]
+
+
+@pytest.mark.parametrize(
+    ("text", "secrets"),
+    [
+        # Code, a list, a query string: what follows is no part of the value (the
+        # last two match as a string that starts where one closes)
+        ("login(password=hunter2,user=bob)", ["hunter2"]),
+        ('    "token=hunter2,user=bob\\n"', ["hunter2"]),
+        ("{password: hunter2,user: bob}", ["hunter2"]),
+        ("  password: hunter2,\n  user: bob", ["hunter2"]),
+        ("  password=hunter2,user=bob,\n", ["hunter2"]),
+        ("token=hunter2&state=1", ["hunter2"]),
+        ("  token: Option<String>,", ["Option"]),
+        ('    token="hunter2",', ["hunter2"]),
+        ('    token="hunter2"+suffix', ["hunter2"]),
+        ("    token=`hunter2`-x", ["hunter2"]),
+        ('    token="hunter2".encode(),', ["hunter2"]),
+        ('<input\n  token="hunter2"/>', ["hunter2"]),
+        ('["GEMINI_API_KEY="+key(), "MODE=plain"]', ["+key(), "]),
+        ('run("OPENAI_API_KEY="+key +"abc", "x")', ["+key +"]),
+        # A value that is none, and its rest
+        ("TOKEN_URL: example,com", []),
+        ("api_key: settings.key,other", []),
+        # A credential found inside keeps its own value
+        ("password: hunter2,token=x9blue", ["hunter2", "x9blue"]),
+        ("password: |\n  token=x9blue\n", ["x9blue"]),
+        ("db_secret: |\n  postgres://bob:hunter2@db/app\n", ["hunter2"]),
+        # The next line is another key, a reference, or no value
+        ('"password":\n  "token": "abc12"', ["abc12"]),
+        ("password:\n  user: bob", []),
+        ('"token_url":\n  "https://auth.example.com"', []),
+        ('"password":\n  ""', []),
+        # A block that holds a document, a template, or prose
+        ("config.secret.yaml: |\n  data:\n    user: bob\n", []),
+        ("credentials: |\n  data:\n", []),
+        ("credentials: |\n  first line\n  bob\n", []),
+        ("credentials: |\n  bob\n\n  second line\n", []),
+        ("credentials: |\n  {{.Values.x}}\n", []),
+        ("credentials: |\n  ${DB_PASSWORD}\n", []),
+        ("secret_path: |\n  hunter2-x9\n", []),
+        ("password: |\nuser: bob\n", []),
+        ("Type the password: >\n  bob\n", []),
+        ("# password: |\n  bob\n", []),
+    ],
+)
+def test_what_follows_a_secret_is_kept(text: str, secrets: list[str]) -> None:
+    detection = RegexDetector().detect_sync(text, Context()).merged(text)
+    assert [s.text for s in detection.spans] == secrets
+
+
+def test_the_rest_of_a_secret_is_the_builtin_patterns_only() -> None:
+    text = 'DB_PASSWORD=hunter2,x\n{"password":\n"hunter2"}'
+    own = RegexDetector(patterns={"SECRET": r"(?P<name>PASSWORD)=(?P<value>\w+)"})
+    assert [s.text for s in own.detect_sync(text, Context()).spans] == ["hunter2"]
+    assert not RegexDetector(disable=["SECRET"]).detect_sync(text, Context())
+
+
 def _fill(unit: str, size: int = 100_000) -> str:
     return (unit * (size // len(unit) + 1))[:size]
 
@@ -348,6 +432,9 @@ _ADVERSARIAL = {
     "triple quote": 'password="""' + _fill("x"),
     "quoted escapes": 'password="""' + _fill("\\\\"),
     "cli flags": _fill("--password "),
+    "cut values": _fill("token=a,\n"),
+    "values on the next line": _fill('"token":\n'),
+    "blocks": _fill("token: |\n  x\n"),
 }
 
 

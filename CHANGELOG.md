@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Security
+
+- **Detection:** the rest of a secret after a symbol is masked where a line starts with its name, as in `DB_PASSWORD: hunter2,blue` and `DB_PASSWORD="hunter2"-blue`: before, `,blue` and `-blue` were sent as they are. So is a value on the line after its quoted JSON key, and one in a YAML block (`password: |`) whose lines are single words, which were not masked at all
+
 ## [0.3.3] - 2026-12-01
 
 ### Fixed
