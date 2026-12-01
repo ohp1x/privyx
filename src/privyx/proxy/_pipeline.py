@@ -36,6 +36,7 @@ from __future__ import annotations
 import json
 import logging
 import time
+import zlib
 from collections.abc import AsyncIterator, Callable, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
@@ -417,6 +418,9 @@ class Pipeline:
         out_body: Any = body
         json_text = False
         transform_ms: float | None = None
+        if isinstance(payload, dict):
+            # DLP checks the outgoing headers. The body will be sent as plain JSON.
+            out_headers.pop("content-encoding", None)
         # A masked header comes on body-less requests too, and on unrouted
         # paths.
         if (
@@ -522,6 +526,13 @@ class Pipeline:
             return body, None
         if not isinstance(body, bytes):
             body = b"".join([chunk async for chunk in body])
+        # A large chat body may arrive compressed (Content-Encoding: zstd,
+        # gzip, or deflate).  Those bytes are not a JSON object, so decode
+        # them before the parse; the masked body goes out uncompressed.
+        decoded = _decode_body(body, header(exchange.headers, "content-encoding"))
+        if decoded is None or (body and not decoded):
+            return _error(400, INVALID_BODY)
+        body = decoded
         # Parse the body once, up front: the session strategy may
         # fingerprint it (e.g. the first user message), and the transform
         # reuses the parse.  Whatever its content type says (`curl -d`
@@ -1269,3 +1280,60 @@ def _loads(data: bytes | str) -> Any:
         return json.loads(data)
     except (json.JSONDecodeError, ValueError):
         return None
+
+
+#: A decoded chat body larger than this is refused.  A real request fits; a
+#: compressed bomb would not, and Privyx would have to mask it all.
+_MAX_DECODED_BODY = 32 * 1024 * 1024
+
+
+def _decode_body(body: bytes, encoding: str) -> bytes | None:
+    """``body`` with one ``Content-Encoding`` removed, or ``None`` when it cannot be read.
+
+    An empty encoding and ``identity`` are left as they are.  Anything else
+    that is not a single gzip, deflate, or zstd coding is refused: the masked
+    request would otherwise carry bytes Privyx never read.
+    """
+    coding = encoding.strip().lower()
+    if coding in ("", "identity"):
+        return body
+    if coding == "gzip":
+        return _inflate(body, 16 + zlib.MAX_WBITS)
+    if coding == "deflate":
+        return _inflate(body, zlib.MAX_WBITS)
+    if coding == "zstd":
+        return _inflate_zstd(body)
+    return None
+
+
+def _inflate(body: bytes, wbits: int) -> bytes | None:
+    decomp = zlib.decompressobj(wbits)
+    try:
+        out = decomp.decompress(body, _MAX_DECODED_BODY + 1)
+    except zlib.error:
+        return None
+    if not decomp.eof or decomp.unused_data or len(out) > _MAX_DECODED_BODY:
+        return None
+    return out
+
+
+def _inflate_zstd(body: bytes) -> bytes | None:
+    try:
+        import zstandard
+    except ImportError:
+        return None
+
+    decoder = zstandard.ZstdDecompressor(max_window_size=_MAX_DECODED_BODY).decompressobj()
+    out = bytearray()
+    try:
+        # An RLE block takes four input bytes and can expand to 128 KiB: small
+        # chunks bound what one call allocates, also without a frame size.
+        for start in range(0, len(body), 256):
+            if decoder.eof:
+                return None  # more bytes after the frame
+            out += decoder.decompress(body[start : start + 256])
+            if len(out) > _MAX_DECODED_BODY:
+                return None
+    except zstandard.ZstdError:
+        return None
+    return bytes(out) if decoder.eof and not decoder.unused_data else None

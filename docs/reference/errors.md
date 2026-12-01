@@ -21,7 +21,7 @@ The body is `{"error": {"type": …, "message": …}}`:
 
 | Status | `error.type` | When | Forwarded? |
 |---|---|---|---|
-| `400` | `privyx_invalid_request` | The body of a request on a masked path is not a JSON object: it is compressed, form-encoded, or not JSON. Or an embeddings or legacy completions request sends token ids instead of text. Privyx cannot mask either. | No |
+| `400` | `privyx_invalid_request` | A request on a masked path sends a body that cannot be read as a JSON object. For `gzip`, `deflate`, and `zstd`, the proxy requires one complete stream or frame and limits decoded output to 32 MiB. The `zstd` encoding requires the `zstd` extra. The same error covers embeddings or legacy completions requests that send token IDs. | No |
 | `502` | `privyx_upstream_unreachable` | No response from the upstream: the connection was refused or dropped, also while reading the body of a batch reply after its headers. A connection that could not be opened was retried twice first, 0.5 s and 1 s apart. | Possibly |
 | `503` | `privyx_scan_failed` | Masking the request failed, for example because the [LLM detector](../guide/detection.md#llm-detector) timed out or a detector plugin raised. | No |
 | `503` | `privyx_vault_unavailable` | The session vault failed before the request was sent: Redis is down or has not answered for 5 s, a SQLite call failed, or the session's lock stayed busy for 10 s. | No |
