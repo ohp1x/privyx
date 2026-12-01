@@ -128,6 +128,25 @@ def _mask_copies(
 #: JSON-schema keywords in ``tools`` that hold values, not labels.
 _SCHEMA_VALUES = frozenset({"default", "const", "enum", "examples", "example"})
 
+#: Request options of the model APIs, and the words they take.
+_OPTIONS = frozenset(
+    {
+        "output_config",
+        "reasoning",
+        "reasoning_effort",
+        "service_tier",
+        "text",
+        "thinking",
+        "tool_choice",
+        "truncation",
+    }
+)
+_OPTION_WORDS = frozenset(
+    "auto none any required minimal low medium high xhigh max concise detailed"
+    " enabled disabled adaptive default flex priority".split()
+)
+_ROLES = frozenset({"user", "assistant", "system", "developer", "tool"})
+
 
 def _searched(request: dict[str, Any], wrapped: frozenset[str]) -> dict[str, Any]:
     """``request`` as the leak check sees it: of its ``tools``, the descriptions and values.
@@ -135,20 +154,43 @@ def _searched(request: dict[str, Any], wrapped: frozenset[str]) -> dict[str, Any
     The rest of ``tools`` is sent as declared (see :func:`_descriptions`): a
     term in a property key or ``title`` would refuse every request.  A value
     such as a ``default`` is data, so it is still searched.
+
+    A word the APIs define is left out where it stands alone as an option, a
+    message's role, or a value of a tool's schema: it is sent whatever was
+    masked, and ``DB_PASSWORD=auto`` would refuse every request with
+    ``tool_choice: auto``.  Nested values, tool arguments, and metadata are the
+    client's own, so they are searched whole.
     """
     out = dict(request)
     if "tools" in out:
         out["tools"] = list(_tool_texts(out["tools"]))
+    for key in _OPTIONS & out.keys():
+        out[key] = _without(out[key], _OPTION_WORDS)
+    for key in {"messages", "input"} & out.keys():
+        if isinstance(out[key], list):
+            out[key] = [
+                {**item, "role": _without(item["role"], _ROLES)}
+                if isinstance(item, dict) and isinstance(item.get("role"), str)
+                else item
+                for item in out[key]
+            ]
     for key in wrapped & out.keys():
         if isinstance(out[key], dict):
             out[key] = _searched(out[key], wrapped)
     return out
 
 
+def _without(value: Any, words: frozenset[str]) -> Any:
+    """``value``, or each value of an object, empty where it is one of ``words``."""
+    if isinstance(value, dict):
+        return {k: "" if isinstance(v, str) and v in words else v for k, v in value.items()}
+    return "" if isinstance(value, str) and value in words else value
+
+
 def _tool_texts(value: Any, key: str | None = None) -> Iterator[str]:
     """The masked descriptions of a ``tools`` value, and the values its schemas hold."""
     if key in _SCHEMA_VALUES:
-        yield from _strings(value)
+        yield from (text for text in _strings(value) if text not in _OPTION_WORDS)
     elif isinstance(value, str):
         if key == "description":
             yield value

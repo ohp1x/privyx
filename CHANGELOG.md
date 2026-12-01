@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- **Proxy:** the leak check no longer refuses a request because a masked value is also the word of an API option, such as `auto` of `anchor.secret: auto` in tool output and `reasoning.summary: auto`. The masked value stays masked
+
 ## [0.3.2] - 2026-11-29
 
 ### Changed

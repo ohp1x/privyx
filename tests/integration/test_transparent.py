@@ -353,6 +353,29 @@ async def test_a_json_body_is_masked_whatever_its_content_type() -> None:
     assert EMAIL not in capture[-1].content.decode()
 
 
+async def test_responses_forwards_an_option_word_that_was_also_masked() -> None:
+    sent = []
+
+    def upstream(request: httpx.Request) -> httpx.Response:
+        sent.append(json.loads(request.content))
+        return httpx.Response(200, json={"output": []})
+
+    engine = _engine()
+    engine.dlp_check = True
+    async with httpx.AsyncClient(transport=httpx.MockTransport(upstream)) as client:
+        proxy = Pipeline(engine, origin="https://up.test", client=client)
+        call = {"type": "function_call_output", "call_id": "call_1"}
+        payload = {
+            "input": [{**call, "output": "anchor:\n  secret: auto\n"}],
+            "reasoning": {"summary": "auto"},
+        }
+        result = await _post_json(proxy, "v1/responses", payload)
+    assert result.status_code == 200
+    [body] = sent
+    assert body["input"][0]["output"] == "anchor:\n  secret: <PRIVYX_SECRET_1>\n"
+    assert body["reasoning"] == {"summary": "auto"}
+
+
 def _codex_metadata() -> str:
     """Codex's turn metadata: JSON with the workspace path as a key."""
     return json.dumps({"turn_id": "t-1", "workspaces": {f"/home/{EMAIL}/app": {}}})
