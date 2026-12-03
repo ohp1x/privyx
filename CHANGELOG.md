@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.3.4] - 2026-12-03
+
 ### Security
 
 - **Detection:** the rest of a secret after a symbol is masked where a line starts with its name, as in `DB_PASSWORD: hunter2,blue` and `DB_PASSWORD="hunter2"-blue`: before, `,blue` and `-blue` were sent as they are. So is a value on the line after its quoted JSON key, and one in a YAML block (`password: |`) whose lines are single words, which were not masked at all
@@ -900,7 +902,8 @@ First release: the privacy pipeline, the streaming proxy, and the CLI that drive
 - **Proxy coverage:** Streams restore every non-delta event (`message_start`, `content_block_start`, finish/usage chunks, …) leaf by leaf, re-serializing only when something changed
 - **Detectors:** Presidio entity names are translated to the vocabulary the rest of Privyx speaks. Without this, `policy: strict` would drop every Presidio span — its allow-list holds `EMAIL`, not `EMAIL_ADDRESS` — and forward the PII untouched
 
-[Unreleased]: https://github.com/ohp1x/privyx/compare/v0.3.3...HEAD
+[Unreleased]: https://github.com/ohp1x/privyx/compare/v0.3.4...HEAD
+[0.3.4]: https://github.com/ohp1x/privyx/compare/v0.3.3...v0.3.4
 [0.3.3]: https://github.com/ohp1x/privyx/compare/v0.3.2...v0.3.3
 [0.3.2]: https://github.com/ohp1x/privyx/compare/v0.3.1...v0.3.2
 [0.3.1]: https://github.com/ohp1x/privyx/compare/v0.3.0...v0.3.1
