@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Security
+
+- **Docker:** the image ships `filelock` 4.3.0 instead of 4.2.5, which the `presidio` extra pulls in and which has 30 published advisories
+
 ## [0.3.4] - 2026-12-03
 
 ### Security
