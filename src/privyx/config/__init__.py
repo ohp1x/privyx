@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any
 from privyx.core import lazy_attribute
 
 if TYPE_CHECKING:
-    from privyx.config._env import ALIASES, discovery_disabled, env_operator_types
+    from privyx.config._env import ALIASES, discovery_disabled
     from privyx.config._files import (
         active_config_paths,
         find_local_configs,
@@ -24,7 +24,6 @@ if TYPE_CHECKING:
     )
     from privyx.config._keys import Key, env_name, parse, resolve, typed
     from privyx.config._layers import Loaded, load_config, read_config
-    from privyx.config._migrate import detectors_of, migrate
     from privyx.config._presets import CHOSEN_PRESETS
 
 __all__ = [
@@ -33,17 +32,14 @@ __all__ = [
     "Key",
     "Loaded",
     "active_config_paths",
-    "detectors_of",
     "discovery_disabled",
     "env_name",
-    "env_operator_types",
     "find_local_configs",
     "included_files",
     "is_trusted",
     "key_line",
     "load_config",
     "managed_file",
-    "migrate",
     "parse",
     "read_config",
     "read_yaml",
@@ -55,7 +51,6 @@ __all__ = [
 _LAZY = {
     "ALIASES": "privyx.config._env:ALIASES",
     "discovery_disabled": "privyx.config._env:discovery_disabled",
-    "env_operator_types": "privyx.config._env:env_operator_types",
     "active_config_paths": "privyx.config._files:active_config_paths",
     "find_local_configs": "privyx.config._files:find_local_configs",
     "included_files": "privyx.config._files:included_files",
@@ -72,8 +67,6 @@ _LAZY = {
     "Loaded": "privyx.config._layers:Loaded",
     "load_config": "privyx.config._layers:load_config",
     "read_config": "privyx.config._layers:read_config",
-    "migrate": "privyx.config._migrate:migrate",
-    "detectors_of": "privyx.config._migrate:detectors_of",
     "CHOSEN_PRESETS": "privyx.config._presets:CHOSEN_PRESETS",
 }
 

@@ -56,8 +56,10 @@ def test_profile_settings_and_presets_are_checked_like_a_config_file() -> None:
     validator = _validator()
     assert validator.is_valid(
         {
-            "agents": {"x": {"privyx": {"session": {"strategy": "client"}, "port": "${PORT}"}}},
-            "presets": {"debug": {"log_level": "debug", "vault": {"type": "memory"}}},
+            "agents": {
+                "x": {"privyx": {"session": {"strategy": "client"}, "server": {"port": "${PORT}"}}}
+            },
+            "presets": {"debug": {"log": {"level": "debug"}, "vault": {"type": "memory"}}},
         }
     )
     for config in (
@@ -72,12 +74,14 @@ def test_profile_settings_and_presets_are_checked_like_a_config_file() -> None:
 
 
 def test_a_plugin_section_keeps_its_own_options() -> None:
-    assert _validator().is_valid({"detector": {"type": "acme", "acme_threshold": 3}})
+    assert _validator().is_valid({"detectors": {"acme": {"type": "acme", "acme_threshold": 3}}})
 
 
 def test_references_fit_non_string_and_enum_settings() -> None:
     validator = _validator()
-    assert validator.is_valid({"port": "${PORT:-8080}", "audit": {"enabled": "${AUDIT}"}})
+    assert validator.is_valid(
+        {"server": {"port": "${PORT:-8080}"}, "features": {"audit": {"enabled": "${AUDIT}"}}}
+    )
     assert validator.is_valid({"session": {"strategy": "${STRATEGY:-client}"}})
     assert validator.is_valid({"proxy": {"mode": "${MODE}"}})
     assert not validator.is_valid({"proxy": {"mode": "sideways"}})
@@ -85,11 +89,9 @@ def test_references_fit_non_string_and_enum_settings() -> None:
 
 def test_id_length_has_the_bounds_the_loader_checks() -> None:
     validator = _validator()
-    for kind in ("hash", "pseudonym", "encrypt"):
+    for kind in ("pseudonym", "encrypt"):
         for length, valid in ((5, False), (6, True), (64, True), (65, False), ("${N}", True)):
             config = {"operator": {"type": kind, "id_length": length}}
             assert validator.is_valid(config) is valid, (kind, length)
     assert validator.is_valid({"operator": {"type": "my_plugin", "length": 3}})
-    # Renamed, and still read with a warning.
-    assert validator.is_valid({"operator": {"type": "hash", "length": "${N}"}})
     assert not validator.is_valid({"operator": {"type": "pseudonym", "length": 8}})

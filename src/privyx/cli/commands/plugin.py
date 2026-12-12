@@ -7,7 +7,7 @@ import sys
 
 import click
 
-from privyx.cli._options import config_options, json_option
+from privyx.cli._options import json_option
 
 
 @click.group()
@@ -16,7 +16,6 @@ def plugin() -> None:
 
 
 @plugin.command("list")
-@config_options
 @json_option
 def list_plugins(as_json: bool) -> None:
     """List the plugins the config loads, what each adds, and the ones installed.

@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, Any
 
 import click
 
-from privyx.cli._options import config_options, json_option
+from privyx.cli._options import json_option
 
 if TYPE_CHECKING:
     from privyx.app._services._sessions import Sessions, Usage
@@ -35,7 +35,6 @@ def session() -> None:
 
 
 @session.command("list")
-@config_options
 @json_option
 def list_cmd(as_json: bool) -> None:
     """List live sessions, most recently active first.
@@ -47,7 +46,6 @@ def list_cmd(as_json: bool) -> None:
 
 @session.command("show")
 @click.argument("session_id")
-@config_options
 @click.option("--reveal", is_flag=True, help="Show original values in full (sensitive!)")
 def show(session_id: str, reveal: bool) -> None:
     """Show one session's mappings.
@@ -65,7 +63,6 @@ def show(session_id: str, reveal: bool) -> None:
     callback=_duration,
     help="Delete sessions idle at least this long: 30m, 12h, 7d, 2w.",
 )
-@config_options
 @click.option("--dry-run", is_flag=True, help="List what would be deleted; delete nothing.")
 def prune(older_than: int, dry_run: bool) -> None:
     """Delete sessions idle longer than --older-than.
@@ -78,7 +75,6 @@ def prune(older_than: int, dry_run: bool) -> None:
 
 @session.command("export")
 @click.argument("session_id")
-@config_options
 @click.option(
     "--forensic",
     is_flag=True,
@@ -107,7 +103,6 @@ def export(session_id: str, forensic: bool, output: Path | None) -> None:
 @session.command("token")
 @click.argument("token")
 @click.option("--reveal", is_flag=True, help="Show the original value in full (sensitive!)")
-@config_options
 def token(token: str, reveal: bool) -> None:
     """Show what TOKEN stands for, and in which session."""
     _run(_token(token, reveal))

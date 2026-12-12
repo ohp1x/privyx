@@ -247,7 +247,7 @@ def test_env_detector_cache_applies_to_each_listed_detector(
         ("vault:\n  type: sqlite\n  path: x.db\n", "unknown setting 'vault.path'"),
         (
             "detector:\n  term: {PERSON: [Zed Quill]}\n",
-            "'detectors.regex.term' (did you mean 'terms'?)",
+            "'detector' (write 'detectors.regex')",
         ),
     ],
     ids=["terms", "detectors", "entry", "cache", "vault", "old-key"],

@@ -23,7 +23,7 @@ from pathlib import Path
 
 import click
 
-from privyx.cli._options import config_options, deprecated, drop_stdout, interrupt
+from privyx.cli._options import drop_stdout, interrupt
 from privyx.core import Session
 
 #: Input formats.  ``auto`` looks at the input file's extension.
@@ -65,7 +65,6 @@ def _common_options(fn: Callable[..., None]) -> Callable[..., None]:
             is_flag=True,
             help="Read stdin and write each line as soon as it is read (needs a vault session).",
         ),
-        config_options,
     ]
     for option in reversed(options):
         fn = option(fn)
@@ -221,22 +220,6 @@ def _write_output(text: str, output_path: str | None) -> None:
 
 def _load_map(map_path: str) -> Session:
     return Session.from_dict(json.loads(Path(map_path).read_text(encoding="utf-8")))
-
-
-@click.command(hidden=True)
-@click.option("--session", "session_id", default=None, help="Vault session id")
-@click.option("--restore", is_flag=True, help="Put the original values back instead of masking")
-@config_options
-def pipe(session_id: str | None, restore: bool) -> None:
-    """Mask stdin to stdout one line at a time (use `privyx mask --stream`)."""
-    deprecated(
-        f"`privyx pipe{' --restore' if restore else ''}`",
-        f"`privyx {'unmask' if restore else 'mask'} --stream`",
-    )
-    if restore and not session_id:
-        click.echo("Error: --restore needs --session ID", err=True)
-        sys.exit(1)
-    _run_stream(session_id, restore=restore)
 
 
 def _stream_only(

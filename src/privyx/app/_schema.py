@@ -17,23 +17,6 @@ if TYPE_CHECKING:
 #: Where the published copy of :func:`json_schema` is served (``docs/schema.json``).
 SCHEMA_URL = "https://ohp1x.github.io/privyx/schema.json"
 
-_LENGTH = {"type": "integer", "minimum": 6, "maximum": 64}
-
-#: The settings renamed in 0.3.0, still read with a warning until 0.4.0: an
-#: editor shows them struck through.  By section, then by type (``*``: any).
-_DEPRECATED_OPTIONS: dict[str, dict[str, dict[str, Any]]] = {
-    "provider": {
-        "*": {
-            f"{name}_api_key": {"type": "string", "description": f"Write providers.{name}.api_key."}
-            for name in ("openai", "anthropic", "google")
-        }
-    },
-    "operator": {
-        "hash": {"length": {**_LENGTH, "description": "Write id_length."}},
-        "redact": {"token": {"type": "string", "description": "Write text."}},
-    },
-}
-
 
 def json_schema(app: Privyx | None = None) -> dict[str, Any]:
     """The JSON Schema of a config file, for editors that complete and check YAML.
@@ -64,7 +47,7 @@ def json_schema(app: Privyx | None = None) -> dict[str, Any]:
     # A profile may take its command from the profile it extends.
     schema["$defs"]["AgentConfig"].pop("required", None)
     _allow_references(schema)
-    _deprecated(schema)
+    schema["properties"].pop("upstream_url")
     for name, model in PLUGGABLE.items():
         default = model.model_fields["type"].default
         _by_type(schema["$defs"], name, model, registries[name], closed=closed, default=default)
@@ -164,14 +147,6 @@ def _by_type(
                 },
             }
         )
-    for owner, options in _DEPRECATED_OPTIONS.get(section, {}).items():
-        marked = {key: {**value, "deprecated": True} for key, value in options.items()}
-        _allow_references(marked)
-        if owner == "*":
-            node["properties"].update(marked)
-        for check in checks:
-            if owner == "*" or owner in check["if"]["properties"]["type"].get("enum", ()):
-                check["then"]["properties"].update(marked)
     node["allOf"] = checks
 
 
@@ -205,71 +180,6 @@ def _named(schema: dict[str, Any], section: str, model: type[BaseModel]) -> None
         "additionalProperties": {"anyOf": [switch, ref]},
     }
     schema["properties"][section] = {"$ref": f"#/$defs/{name}"}
-
-
-def _deprecated(schema: dict[str, Any]) -> None:
-    """Add the keys renamed in 0.3.0, read with a warning until 0.4.0, as deprecated."""
-    props = schema["properties"]
-    defs = schema["$defs"]
-    upstream = props["upstream_url"]
-    upstream.update(deprecated=True, description="Write provider.base_url.")
-    proxy = defs["ProxyConfig"]["properties"]
-    for key in (
-        "forward_client_auth",
-        "path_mapping",
-        "timeout",
-        "connect_timeout",
-        "max_connections",
-    ):
-        moved = defs["ProviderConfig"]["properties"][key]
-        proxy[key] = {**moved, "deprecated": True, "description": f"Write provider.{key}."}
-    for key in ("directive", "cache_control"):
-        proxy[key] = {
-            "type": "boolean",
-            "deprecated": True,
-            "description": f"Write features.{key}.",
-        }
-    token = defs["TokenConfig"]["properties"]
-    token["id_length"] = {**_LENGTH, "deprecated": True, "description": "Write operator.id_length."}
-    _allow_references(token["id_length"])
-    server, log = defs["ServerConfig"]["properties"], defs["LogConfig"]["properties"]
-    for old, new, moved in (
-        ("host", "server.host", server["host"]),
-        ("port", "server.port", server["port"]),
-        ("tls", "server.tls", server["tls"]),
-        ("log_level", "log.level", log["level"]),
-        ("logging", "log.format", log["format"]),
-        ("log_file", "log.file", log["file"]),
-    ):
-        props[old] = {**moved, "deprecated": True, "description": f"Write {new}."}
-    entry = {"type": "object", "properties": {"type": {"type": "string"}}}
-    props["detector"] = {
-        "anyOf": [entry, {"type": "array", "items": entry}],
-        "deprecated": True,
-        "description": "Write detectors, with an entry per detector.",
-    }
-    props["audit"] = {
-        "type": "object",
-        "deprecated": True,
-        "description": "Write features.audit, and proxy.tap and proxy.tap_dir.",
-        "properties": {
-            "enabled": {"type": "boolean"},
-            "path": {"type": "string"},
-            "tap": {"type": "boolean"},
-            "tap_dir": {"type": "string"},
-            "prices": {"type": "object", "additionalProperties": {"$ref": "#/$defs/ModelPrice"}},
-        },
-        "additionalProperties": False,
-    }
-    props["tracing"] = {
-        "type": "object",
-        "deprecated": True,
-        "description": "Write features.tracing.",
-        "properties": {"enabled": {"type": "boolean"}},
-        "additionalProperties": False,
-    }
-    for name in ("detector", "audit", "tracing"):
-        _allow_references(props[name])
 
 
 def _own(schema: dict[str, Any], shared: list[str]) -> dict[str, Any]:

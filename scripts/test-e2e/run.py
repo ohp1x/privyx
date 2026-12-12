@@ -287,7 +287,7 @@ def start_proxy(
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
-    cmd = ["privyx", "proxy", "--transparent", "-c", str(root / "privyx.yaml"),
+    cmd = ["privyx", "-c", str(root / "privyx.yaml"), "proxy", "--transparent",
            "--port", str(port), "--upstream", upstream]  # fmt: skip
     log = open(root / "proxy.log", "w")  # noqa: SIM115 - owned by the child
     proc = subprocess.Popen(cmd, cwd=root, env=env, stdout=log, stderr=subprocess.STDOUT)
@@ -354,7 +354,7 @@ def main(
         env.update(point_env)
         cmd = [name, *point_args, *argv]
     else:
-        cmd = ["privyx", "run", name, "-c", str(root / "privyx.yaml"),
+        cmd = ["privyx", "-c", str(root / "privyx.yaml"), "run", name,
                "--upstream", upstream + agent.endpoint, "--", *argv]  # fmt: skip
     timeout = 600 if REAL else 180
     proc = subprocess.Popen(

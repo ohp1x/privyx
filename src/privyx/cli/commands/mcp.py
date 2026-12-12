@@ -9,7 +9,7 @@ from pathlib import Path
 
 import click
 
-from privyx.cli._options import config_options, drop_stdout, interrupt
+from privyx.cli._options import drop_stdout, interrupt, reject_global_options
 
 
 @click.group()
@@ -18,8 +18,8 @@ def mcp() -> None:
 
 
 @mcp.command(context_settings={"ignore_unknown_options": True, "allow_interspersed_args": False})
+@reject_global_options
 @click.option("--session", "session_id", default=None, help="Vault session id")
-@config_options
 @click.argument("command", nargs=-1, required=True, type=click.UNPROCESSED)
 def wrap(session_id: str | None, command: tuple[str, ...]) -> None:
     """Run an MCP server, masking what it sends to the client.
@@ -48,7 +48,6 @@ def wrap(session_id: str | None, command: tuple[str, ...]) -> None:
 
 
 @mcp.command()
-@config_options
 @click.option(
     "--root",
     type=click.Path(exists=True, file_okay=False, path_type=Path),

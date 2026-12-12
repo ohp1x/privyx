@@ -180,8 +180,8 @@ Run it with `pytest`; the suite needs no async plugin.
 
 ## 7. Ship it
 
-The plugin is now part of your configuration. Give the same file to
-`privyx proxy`, `privyx run`, or `privyx mask` with `-c privyx.yaml`.
+The plugin is now part of your configuration. Put `-c privyx.yaml` before
+the subcommand, as in `privyx -c privyx.yaml proxy`.
 
 In Docker, mount the folder and name it. The image keeps plugins under
 `/app/plugins`, and the repository's `docker-compose.yml` already mounts

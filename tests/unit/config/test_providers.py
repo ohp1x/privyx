@@ -125,37 +125,6 @@ def test_a_profile_takes_the_top_provider_and_only_its_own_key(
     check_credential(settings)  # never to another origin
 
 
-def test_the_old_upstream_keys_still_work_with_a_warning(tmp_path: Path) -> None:
-    config = _file(
-        tmp_path / "c.yaml",
-        {
-            "upstream_url": ROUTER,
-            "provider": {"type": "openai", "openai_api_key": KEY},
-            "proxy": {"timeout": 42, "forward_client_auth": False},
-        },
-    )
-    warnings: list[str] = []
-
-    loaded = read_config(config)
-    warnings = loaded.warnings
-    settings = loaded.settings
-
-    assert resolve_base_url(settings) == ROUTER
-    assert settings.providers["openai"].api_key == KEY
-    assert (settings.provider.timeout, settings.provider.forward_client_auth) == (42, False)
-    for old, new in (
-        ("upstream_url", "provider.base_url"),
-        ("provider.openai_api_key", "providers.openai.api_key"),
-        ("proxy.timeout", "provider.timeout"),
-        ("proxy.forward_client_auth", "provider.forward_client_auth"),
-    ):
-        assert f"{old!r} is deprecated; write {new!r} (removed in 0.4.0)" in warnings
-    # The key is the built-in provider openai's: the provider of its own here
-    # does not take it, and says so.
-    assert resolve_api_key(settings) is None
-    assert any("the key of provider 'openai' is not sent" in w for w in warnings)
-
-
 def test_the_environment_variables_of_the_upstream_give_no_warning(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -629,7 +598,7 @@ def test_a_header_of_another_origin_still_refuses_a_cleared_key_move(tmp_path: P
         check_credential(settings)
 
 
-def test_the_copied_key_of_a_built_in_type_ignores_headers_it_does_not_send(tmp_path: Path) -> None:
+def test_inline_provider_ignores_the_named_providers_key_and_headers(tmp_path: Path) -> None:
     config = _file(
         tmp_path / "c.yaml",
         {"providers": {"anthropic": {"base_url": ROUTER, "headers": {"x-foo": "a"}}}},
@@ -644,18 +613,18 @@ def test_the_copied_key_of_a_built_in_type_ignores_headers_it_does_not_send(tmp_
         agent="claude",
     )
 
-    assert resolve_api_key(settings) == KEY
+    assert resolve_api_key(settings) is None
+    assert settings.provider.headers == {}
     check_credential(settings)
 
 
-def test_the_copied_key_is_refused_with_a_header_sent_from_another_origin(tmp_path: Path) -> None:
+def test_inline_credentials_are_refused_with_a_header_from_another_origin(tmp_path: Path) -> None:
     config = _file(tmp_path / "c.yaml", {"provider": {"headers": {"x-a": "v"}}})
 
     settings = load_config(
         config,
         extra={
-            "providers": {"anthropic": {"base_url": OWN, "api_key": KEY}},
-            "provider": {"type": "anthropic", "base_url": OWN},
+            "provider": {"type": "anthropic", "base_url": OWN, "api_key": KEY},
         },
         agent="claude",
     )

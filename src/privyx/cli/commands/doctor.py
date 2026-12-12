@@ -8,11 +8,10 @@ from dataclasses import asdict
 
 import click
 
-from privyx.cli._options import config_options, json_option
+from privyx.cli._options import json_option
 
 
 @click.command()
-@config_options
 @json_option
 def doctor(as_json: bool) -> None:
     """Run diagnostic checks system-wide.

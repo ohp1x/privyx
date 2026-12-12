@@ -40,7 +40,7 @@ def _check_overrides(profiles: dict[str, Any], types: _Types) -> None:
 
 #: What a preset cannot set: where requests go and with which credentials stays
 #: a profile's, and presets neither nest nor define profiles.
-_NOT_IN_PRESET = ("agents", "presets", "include", "upstream_url", "provider", "providers")
+_NOT_IN_PRESET = ("agents", "presets", "include", "provider", "providers")
 
 
 def _check_presets(merged: dict[str, Any], chosen: Sequence[str], types: _Types) -> None:
@@ -93,4 +93,19 @@ def _check_patch(
     """The keys of ``patch``, a partial config, that it cannot take or that are unknown."""
     found = [f"{prefix + key!r} ({why})" for key in forbidden if key in patch]
     allowed = {key: value for key, value in patch.items() if key not in forbidden}
+    operator = allowed.get("operator")
+    if isinstance(operator, dict) and "type" not in operator:
+        # An untyped patch can apply to a plugin chosen elsewhere.
+        registry = types.registry("operator")
+        ambiguous = {"length", "token"} & operator.keys()
+        if ambiguous and registry is not None:
+            deferred = {
+                key
+                for name in registry.names()
+                if not registry.is_builtin(name)
+                for key in ambiguous & registry.get(name).Options.model_fields.keys()
+            }
+            allowed["operator"] = {
+                key: value for key, value in operator.items() if key not in deferred
+            }
     return found + _unknown_keys(Settings, allowed, types, prefix)

@@ -342,7 +342,6 @@ def test_native_endpoint_refuses_privyx_key_and_mismatched_path(
 @pytest.mark.parametrize(
     "setting",
     [
-        "upstream_url: https://explicit.example.com",
         "provider: {base_url: https://explicit.example.com}",
         "agents:\n  claude:\n    upstream: https://explicit.example.com",
     ],
@@ -366,11 +365,11 @@ def test_ollama_child_host_wins_over_shell_and_preserves_explicit_upstream(
     monkeypatch.setenv("AGENT_HOST", "child.example.com")
     config = tmp_path / "ollama.yaml"
     config.write_text("agents:\n  ollama:\n    env_from: {OLLAMA_HOST: AGENT_HOST}\n")
-    args = ["run", "-c", str(config), "--dry-run"]
+    args = ["-c", str(config), "run", "--dry-run"]
     result = CliRunner().invoke(cli, [*args, "ollama:test"])
     assert result.exit_code == 0, result.output
     assert "Upstream: http://child.example.com:11434" in result.output
-    config.write_text(config.read_text() + "upstream_url: https://explicit.example.com\n")
+    config.write_text(config.read_text() + "provider: {base_url: https://explicit.example.com}\n")
     result = CliRunner().invoke(cli, [*args, "ollama:test"])
     assert result.exit_code == 0, result.output
     assert "Upstream: https://explicit.example.com" in result.output

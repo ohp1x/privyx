@@ -102,7 +102,7 @@ detector found; `strict` masks only the entity types you list. See
 ### Operator
 
 What a detected value becomes. `pseudonym`, the default, writes a token.
-`hash`, `encrypt`, `faker`, `fpe`, `partial`, and `redact` trade readability, reversibility,
+`encrypt`, `faker`, `fpe`, `partial`, and `redact` trade readability, reversibility,
 and what the vault stores in different ways. See [Masking](masking.md#operators).
 
 ### Token

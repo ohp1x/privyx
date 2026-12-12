@@ -89,9 +89,9 @@ async def test_configured_secret_overrides_run_default(
     assert not (home / ".privyx" / "anchor.key").exists()
 
 
-def test_mask_and_pipe_share_tokens_across_processes(config: Path, home: Path) -> None:
+def test_mask_and_stream_share_tokens_across_processes(config: Path, home: Path) -> None:
     outputs = []
-    for command in (["mask", "alice@example.com"], ["pipe"]):
+    for command in (["mask", "alice@example.com"], ["mask", "--stream"]):
         result = subprocess.run(
             [
                 sys.executable,
@@ -115,7 +115,11 @@ def test_mask_and_pipe_share_tokens_across_processes(config: Path, home: Path) -
 
 @pytest.mark.parametrize(
     "options",
-    [["config", "--show"], ["config", "--sources"], ["run", "--dry-run", "--no-anchor", "aider"]],
+    [
+        ["config", "show"],
+        ["config", "show", "--sources"],
+        ["run", "--dry-run", "--no-anchor", "aider"],
+    ],
 )
 def test_inspection_does_not_provision_auto_secret(
     config: Path, home: Path, options: list[str]
@@ -128,7 +132,7 @@ def test_inspection_does_not_provision_auto_secret(
 
 
 @pytest.mark.parametrize(
-    "command", [["mask", "alice@example.com"], ["pipe"], ["proxy", "--port", "0"]]
+    "command", [["mask", "alice@example.com"], ["mask", "--stream"], ["proxy", "--port", "0"]]
 )
 def test_storage_failure_is_a_cli_error(config: Path, home: Path, command: list[str]) -> None:
     (home / ".privyx" / "anchor.key").mkdir(parents=True)
@@ -162,7 +166,7 @@ def test_environment_can_select_auto_or_override_it(
     explicit = CliRunner().invoke(cli, ["-c", str(config), "mask", "alice@example.com"])
     assert explicit.exit_code == 0, explicit.output
     assert not (home / ".privyx" / "anchor.key").exists()
-    config.write_text("detector:\n  type: regex\n")
+    config.write_text("detectors: {regex: {}}\n")
     monkeypatch.setenv("PRIVYX_ANCHOR_SECRET", "auto")
     automatic = CliRunner().invoke(cli, ["-c", str(config), "mask", "alice@example.com"])
     assert automatic.exit_code == 0, automatic.output
@@ -212,7 +216,7 @@ def test_mcp_wrap_uses_the_same_anchor(config: Path) -> None:
     assert reply["result"]["content"][0]["text"] == masked.stdout.strip()
 
 
-@pytest.mark.parametrize("operator", ["redact", "hash", "partial"])
+@pytest.mark.parametrize("operator", ["redact", "partial"])
 def test_an_operator_without_an_anchor_creates_no_key(home: Path, operator: str) -> None:
     from privyx.config.schema import Settings
 

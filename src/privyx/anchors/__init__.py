@@ -16,7 +16,6 @@ __all__ = ["Anchor", "HMACAnchor"]
 #: The built-ins by type name, imported only when chosen.
 _BUILTINS = {
     "hmac": "privyx.anchors._hmac:HMACAnchor",
-    "pasp": "privyx.anchors._hmac:PASPAnchor",
 }
 
 

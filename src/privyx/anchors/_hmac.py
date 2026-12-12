@@ -7,7 +7,7 @@ import hmac
 from typing import Any
 
 from privyx.anchors._base import Anchor
-from privyx.core import ConfigError, Context, Services
+from privyx.core import Context, Services
 
 
 class HMACAnchor(Anchor):
@@ -49,16 +49,3 @@ class HMACAnchor(Anchor):
 
             self._key = read_or_create_anchor_secret().encode()
         return self._key
-
-
-class PASPAnchor(Anchor):
-    """Reserved: a ``pasp`` anchor is not implemented, so building one fails."""
-
-    name = "pasp"
-    Options = HMACAnchor.Options
-
-    def __init__(self, **options: Any) -> None:
-        raise ConfigError("anchor type 'pasp' is not implemented yet; use 'hmac'")
-
-    async def anchor(self, text: str, context: Context) -> str:  # pragma: no cover
-        raise NotImplementedError

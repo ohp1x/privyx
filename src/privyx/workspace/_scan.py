@@ -145,29 +145,26 @@ def _read(path: Path) -> dict[str, Any]:
     if not path.exists():
         return {}
     data = read_yaml(path)
+    if "detector" in data:
+        raise ConfigError(f"{path}: unknown setting 'detector'; write 'detectors.regex'")
     section = _section(data)
     if not isinstance(section, dict) or not all(
         isinstance(section.get(key, {}), dict) for key in ("terms", "patterns")
     ):
-        name = "detector" if "detector" in data else "detectors.regex"
-        raise ConfigError(f"{path}: {name!r} must be a mapping with 'terms' and 'patterns'")
+        raise ConfigError(
+            f"{path}: 'detectors.regex' must be a mapping with 'terms' and 'patterns'"
+        )
     return data
 
 
 def _section(data: dict[str, Any]) -> Any:
-    """Where a terms file holds its terms; one of an earlier version keeps its old key."""
-    if "detector" in data:
-        return data["detector"]
+    """Where a terms file holds its terms."""
     detectors = data.get("detectors", {})
     return detectors.get("regex", {}) if isinstance(detectors, dict) else None
 
 
 def _add(data: dict[str, Any], new: list[Found]) -> None:
-    section = (
-        data["detector"]
-        if "detector" in data
-        else data.setdefault("detectors", {}).setdefault("regex", {})
-    )
+    section = data.setdefault("detectors", {}).setdefault("regex", {})
     for item in sorted(new, key=lambda item: (item.entity, item.value)):
         if is_env(item):
             section.setdefault("patterns", {})[item.entity] = env_pattern(item.value)
@@ -195,8 +192,6 @@ def _included(added: Added, config_file: Path, terms_file: Path) -> Added:
 
 def _drops_terms(data: dict[str, Any]) -> bool:
     """Whether a config including the terms file keeps them from the detector they are for."""
-    if isinstance(data.get("detector"), list):
-        return True  # a list replaces what is below it
     detectors = data.get("detectors")
     regex = detectors.get("regex") if isinstance(detectors, dict) else None
     return regex is False or (isinstance(regex, dict) and regex.get("enabled") is False)

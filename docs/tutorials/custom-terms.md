@@ -97,7 +97,7 @@ detectors:
 ```
 
 ```console
-$ privyx detect -c my.yaml --transform "Ann (EMP-004217) refunded ORD-2026-000123. License-Key: QX7T-22LM-90PZ"
+$ privyx -c my.yaml detect --transform "Ann (EMP-004217) refunded ORD-2026-000123. License-Key: QX7T-22LM-90PZ"
      0:3     PERSON            'Ann'
      5:15    EMPLOYEE_ID       'EMP-004217'
     26:41    ORDER_ID          'ORD-2026-000123'

@@ -400,14 +400,14 @@ def test_lint_skips_detectors_it_cannot_run_offline(runner: CliRunner, tmp_path:
 # inspect session
 
 
-def test_inspect_session_masks_values_by_default(runner: CliRunner, sqlite_config: Path) -> None:
+def test_session_show_masks_values_by_default(runner: CliRunner, sqlite_config: Path) -> None:
     """A session written by one command is readable by the next — and masked.
 
     Masking is principle #11: routine inspection must not print PII.
     """
     session_id = _seed_session(sqlite_config)
 
-    result = runner.invoke(cli, ["-c", str(sqlite_config), "inspect", "session", session_id])
+    result = runner.invoke(cli, ["-c", str(sqlite_config), "session", "show", session_id])
 
     assert result.exit_code == 0
     assert "<PRIVYX_EMAIL_1>" in result.output
@@ -416,19 +416,19 @@ def test_inspect_session_masks_values_by_default(runner: CliRunner, sqlite_confi
     assert "--reveal" in result.output
 
 
-def test_inspect_session_reveal_shows_values(runner: CliRunner, sqlite_config: Path) -> None:
+def test_session_show_reveal_shows_values(runner: CliRunner, sqlite_config: Path) -> None:
     session_id = _seed_session(sqlite_config)
 
     result = runner.invoke(
-        cli, ["-c", str(sqlite_config), "inspect", "session", "--reveal", session_id]
+        cli, ["-c", str(sqlite_config), "session", "show", "--reveal", session_id]
     )
 
     assert result.exit_code == 0
     assert EMAIL in result.output
 
 
-def test_inspect_session_missing_exits_nonzero(runner: CliRunner, sqlite_config: Path) -> None:
-    result = runner.invoke(cli, ["-c", str(sqlite_config), "inspect", "session", "ses_nope"])
+def test_session_show_missing_exits_nonzero(runner: CliRunner, sqlite_config: Path) -> None:
+    result = runner.invoke(cli, ["-c", str(sqlite_config), "session", "show", "ses_nope"])
 
     assert result.exit_code == 1
     assert "Session not found" in result.output
@@ -486,10 +486,10 @@ def test_session_show_finds_an_id_that_json_escapes(runner: CliRunner, tmp_path:
     assert "Responses:  1" in result.output
 
 
-def test_inspect_token_names_its_session_masked(runner: CliRunner, sqlite_config: Path) -> None:
+def test_session_token_names_its_session_masked(runner: CliRunner, sqlite_config: Path) -> None:
     session_id = _seed_session(sqlite_config)
 
-    result = runner.invoke(cli, ["-c", str(sqlite_config), "inspect", "token", "<PRIVYX_EMAIL_1>"])
+    result = runner.invoke(cli, ["-c", str(sqlite_config), "session", "token", "<PRIVYX_EMAIL_1>"])
 
     assert result.exit_code == 0, result.output
     assert "Type: EMAIL" in result.output
@@ -498,9 +498,9 @@ def test_inspect_token_names_its_session_masked(runner: CliRunner, sqlite_config
     assert "never (no vault.ttl)" in result.output
 
 
-def test_inspect_token_reveal_and_missing(runner: CliRunner, sqlite_config: Path) -> None:
+def test_session_token_reveal_and_missing(runner: CliRunner, sqlite_config: Path) -> None:
     _seed_session(sqlite_config)
-    args = ["inspect", "token", "-c", str(sqlite_config)]
+    args = ["-c", str(sqlite_config), "session", "token"]
 
     assert EMAIL in runner.invoke(cli, [*args, "--reveal", "<PRIVYX_EMAIL_1>"]).output
     missing = runner.invoke(cli, [*args, "<PRIVYX_EMAIL_99>"])
@@ -508,13 +508,13 @@ def test_inspect_token_reveal_and_missing(runner: CliRunner, sqlite_config: Path
     assert "Not found in any session" in missing.output
 
 
-def test_inspect_routes_lists_the_configured_paths(runner: CliRunner, tmp_path: Path) -> None:
+def test_config_routes_lists_the_configured_paths(runner: CliRunner, tmp_path: Path) -> None:
     config = tmp_path / "c.yaml"
     config.write_text(
         "proxy:\n  passthrough_unknown: false\n  routes:\n    /v1/messages: anthropic\n",
         encoding="utf-8",
     )
-    result = runner.invoke(cli, ["-c", str(config), "inspect", "routes"])
+    result = runner.invoke(cli, ["-c", str(config), "config", "routes"])
 
     assert result.exit_code == 0, result.output
     assert "/v1/messages  anthropic" in result.output
@@ -523,13 +523,13 @@ def test_inspect_routes_lists_the_configured_paths(runner: CliRunner, tmp_path: 
 
 
 @pytest.mark.parametrize(("provider", "gemini"), [("generic", False), ("google", True)])
-def test_inspect_routes_shows_what_the_gateway_serves(
+def test_config_routes_shows_what_the_gateway_serves(
     runner: CliRunner, tmp_path: Path, provider: str, gemini: bool
 ) -> None:
     config = tmp_path / "c.yaml"
     config.write_text(f"proxy:\n  mode: gateway\nprovider:\n  type: {provider}\n")
 
-    result = runner.invoke(cli, ["-c", str(config), "inspect", "routes"])
+    result = runner.invoke(cli, ["-c", str(config), "config", "routes"])
 
     assert result.exit_code == 0, result.output
     assert ("/*/models/*:generateContent" in result.output) is gemini
@@ -559,20 +559,6 @@ def test_detect_checks_an_entitys_regex_and_a_pattern(runner: CliRunner, tmp_pat
     assert runner.invoke(cli, [*args, "--pattern", "("]).exit_code == 1
     assert runner.invoke(cli, [*args, "--entity", "NOPE"]).exit_code == 1
     assert runner.invoke(cli, [*args, "--pattern", "x", "text"]).exit_code == 2
-
-
-def test_inspect_regex_is_an_alias_with_a_warning(runner: CliRunner, tmp_path: Path) -> None:
-    config = tmp_path / "c.yaml"
-    config.write_text("detectors:\n  regex:\n    disable: [EMAIL]\n", encoding="utf-8")
-
-    by_entity = runner.invoke(cli, ["-c", str(config), "inspect", "regex", "SSN"])
-    # A built-in turned off is no entity of the config: the name is a pattern.
-    by_pattern = runner.invoke(cli, ["-c", str(config), "inspect", "regex", "EMAIL"])
-
-    assert "Entity:  SSN" in by_entity.stdout
-    assert "`privyx detect --entity NAME`" in by_entity.stderr
-    assert "Entity" not in by_pattern.stdout and "Pattern: EMAIL" in by_pattern.stdout
-    assert "`privyx detect --pattern REGEX`" in by_pattern.stderr
 
 
 @pytest.mark.parametrize("builtins", ["true", "false"])
@@ -636,7 +622,7 @@ def test_session_prune_deletes_idle_sessions_and_audits(
     monkeypatch.setenv("PRIVYX_AUDIT_PATH", str(audit_log))
     idle, active = _seed_session(sqlite_config), _seed_session(sqlite_config)
     _age_session(sqlite_config, idle, 8 * 86400)
-    prune = ["session", "prune", "-c", str(sqlite_config), "--older-than", "7d"]
+    prune = ["-c", str(sqlite_config), "session", "prune", "--older-than", "7d"]
 
     dry = runner.invoke(cli, [*prune, "--dry-run"])
     assert dry.exit_code == 0
@@ -1158,8 +1144,9 @@ def test_ollama_host_is_read_as_ollama_reads_it(host: str, url: str) -> None:
     assert ollama_url(host) == url
 
 
-def _dry_run(runner: CliRunner, *argv: str) -> dict[str, str]:
-    result = runner.invoke(cli, ["run", "--dry-run", *argv])
+def _dry_run(runner: CliRunner, *argv: str, config: Path | None = None) -> dict[str, str]:
+    options = ["-c", str(config)] if config else []
+    result = runner.invoke(cli, [*options, "run", "--dry-run", *argv])
     assert result.exit_code == 0, result.output
     head = result.output.split("Environment injected:\n")[0]
     return dict(line.split(": ", 1) for line in head.splitlines() if ": " in line)
@@ -1191,7 +1178,7 @@ def test_run_ollama_goes_to_the_server_ollama_host_names_unless_told_otherwise(
     flag = _dry_run(runner, "-u", "http://other.test:1", "ollama:qwen")["Upstream"]
     config = tmp_path / "privyx.yaml"
     config.write_text("agents:\n  ollama:\n    upstream: http://cfg.test:11434\n")
-    configured = _dry_run(runner, "-c", str(config), "ollama")["Upstream"]
+    configured = _dry_run(runner, "ollama", config=config)["Upstream"]
 
     assert from_env == "http://gpu.example.test:11434 [environment OLLAMA_HOST]"
     assert flag.startswith("http://other.test:1 ")
@@ -1207,7 +1194,7 @@ def test_run_a_colon_profile_of_the_users_own_wins_over_ollama_model(
     config = tmp_path / "privyx.yaml"
     config.write_text('agents:\n  "ollama:work":\n    args: [run, mistral]\n')
 
-    plan = _dry_run(runner, "-c", str(config), "ollama:work")
+    plan = _dry_run(runner, "ollama:work", config=config)
 
     assert plan["Profile"] == "ollama:work"
     assert plan["Command"] == "ollama run mistral"
@@ -1553,7 +1540,7 @@ def test_run_profile_routes_real_child_and_masks_payload(
                     },
                     "work": {"extends": "parent", "env_from": {"AUTH_TOKEN": "WORK_SOURCE_TOKEN"}},
                 },
-                "audit": {"path": str(tmp_path / "audit.log")},
+                "features": {"audit": {"path": str(tmp_path / "audit.log")}},
             }
         )
     )
@@ -2153,19 +2140,6 @@ def test_trust_allows_the_local_config(
     assert runner.invoke(cli, ["config", "path"]).output.strip() == str(config)
 
 
-def test_trust_is_an_alias_with_a_warning(
-    runner: CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.chdir(tmp_path)
-    (tmp_path / "privyx.yaml").write_text("server:\n  port: 9001\n", encoding="utf-8")
-
-    result = runner.invoke(cli, ["trust"])
-
-    assert result.exit_code == 0, result.output
-    assert result.stdout.strip() == f"Trusted {tmp_path / 'privyx.yaml'}"
-    assert "`privyx trust` is deprecated; use `privyx config trust`" in result.stderr
-
-
 @pytest.mark.parametrize("xdg", [False, True], ids=["default directories", "XDG directories"])
 def test_files_from_earlier_locations_move_into_the_home_directory(
     runner: CliRunner, home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, xdg: bool
@@ -2221,24 +2195,6 @@ def test_config_show_outputs_settings(runner: CliRunner) -> None:
     assert result.exit_code == 0
     shown = json.loads(result.stdout)
     assert shown["server"]["port"] == 8000 and shown["detectors"]["regex"]["type"] == "regex"
-
-
-@pytest.mark.parametrize(
-    ("flags", "replacement"),
-    [
-        (["--show"], "`privyx config show [--sources]`"),
-        (["--path"], "`privyx config path`"),
-        (["--schema"], "`privyx config schema`"),
-    ],
-)
-def test_config_flags_are_aliases_with_a_warning(
-    runner: CliRunner, flags: list[str], replacement: str
-) -> None:
-    result = runner.invoke(cli, ["config", *flags])
-
-    assert result.exit_code == 0, result.output
-    assert replacement in result.stderr
-    assert result.stdout.strip()
 
 
 def test_config_sources_reports_winning_layers(
@@ -2375,26 +2331,6 @@ def test_config_sources_clears_shorthand_when_replaced_by_mapping(
     assert shown["detectors.regex.cache.max_size"] == {"value": 200, "source": str(config)}
 
 
-@pytest.mark.parametrize("flags", [[], ["--show"], ["--path"], ["--show", "--path"]])
-def test_config_sources_takes_precedence_over_show_and_path(
-    runner: CliRunner, flags: list[str]
-) -> None:
-    result = runner.invoke(cli, ["config", "--sources", *flags])
-
-    assert result.exit_code == 0, result.output
-    assert json.loads(result.stdout)["server.port"] == {"value": 8000, "source": "defaults"}
-
-
-def test_config_schema_takes_precedence_over_sources(
-    runner: CliRunner, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setenv("PRIVYX_PORT", "invalid")
-    result = runner.invoke(cli, ["config", "--sources", "--schema"])
-
-    assert result.exit_code == 0, result.output
-    assert "properties" in json.loads(result.stdout)
-
-
 def test_config_sources_does_not_print_secret_values_in_errors(
     runner: CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -2518,7 +2454,7 @@ def test_config_path_reports_file_errors_without_traceback(
     assert "Traceback" not in result.output
 
 
-@pytest.mark.parametrize("args", [["config"], ["config", "show"], ["config", "--show", "--path"]])
+@pytest.mark.parametrize("args", [["config"], ["config", "show"]])
 def test_config_reports_bad_config_without_traceback(
     runner: CliRunner, monkeypatch: pytest.MonkeyPatch, args: list[str]
 ) -> None:
@@ -2578,7 +2514,7 @@ def test_config_show_masks_secrets(
 
 def test_cli_exposes_every_documented_command(runner: CliRunner) -> None:
     """The CLI tree: 14 commands; the names of earlier versions run, hidden."""
-    from privyx.cli.main import ALIASES, COMMANDS
+    from privyx.cli.main import COMMANDS
 
     result = runner.invoke(cli, ["--help"])
 
@@ -2600,15 +2536,12 @@ def test_cli_exposes_every_documented_command(runner: CliRunner) -> None:
         "features",
         "plugin",
     ]
-    for name in [*COMMANDS, *ALIASES]:
+    for name in COMMANDS:
         command = cli.get_command(click.Context(cli), name)
         assert command is not None, name
-        assert command.hidden is (name in ALIASES), name
-        if name in COMMANDS:
-            assert COMMANDS[name][1] == command.get_short_help_str(limit=200), name
+        assert not command.hidden, name
+        assert COMMANDS[name][1] == command.get_short_help_str(limit=200), name
 
-    sub = runner.invoke(cli, ["inspect", "--help"])
-    assert "session" in sub.output
     sub = runner.invoke(cli, ["session", "--help"])
     for command in ("list", "show", "prune"):
         assert command in sub.output
@@ -3029,7 +2962,7 @@ async def test_a_signal_stop_lets_cut_requests_clean_up_first() -> None:
         (["run", "--dry-run", "claude"], None),
         (["mask", "--stdin"], "mail ana@example.com\n"),
         (["doctor"], None),
-        (["config", "--show"], None),
+        (["config", "show"], None),
         (["hook", "pre-commit"], None),
     ],
 )

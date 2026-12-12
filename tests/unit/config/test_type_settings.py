@@ -57,14 +57,13 @@ jsonschema = pytest.importorskip("jsonschema")
         ({"features": {"directive": True, "tracing": False}}, True),
         ({"vault": {"redis_url": "redis://localhost:6379/0"}}, False),
         ({"vault": {"type": "redis", "redis_url": "redis://localhost:6379/0", "ttl": 60}}, True),
-        ({"operator": {"type": "hash", "seed": 3}}, False),
+        ({"operator": {"type": "pseudonym", "unknown_option": 3}}, False),
         ({"operator": {"type": "fpe", "seed": 3}}, True),
         ({"policy": {"type": "strict", "allowed": ["EMAIL"]}}, True),
         ({"policy": {"allowed": ["EMAIL"]}}, False),
-        ({"provider": {"type": "anthropic", "openai_api_key": "x", "base_url": "http://h"}}, True),
-        # Read with a warning until 0.4.0, so an editor accepts them, struck through.
-        ({"detector": {"type": "presidio", "language": "id"}, "port": 8001}, True),
-        ({"audit": {"enabled": False}, "tracing": {"enabled": True}}, True),
+        ({"provider": {"type": "anthropic", "openai_api_key": "x", "base_url": "http://h"}}, False),
+        ({"detector": {"type": "presidio", "language": "id"}, "port": 8001}, False),
+        ({"audit": {"enabled": False}, "tracing": {"enabled": True}}, False),
     ],
 )
 def test_the_schema_takes_only_the_settings_of_the_type(config: dict, valid: bool) -> None:
@@ -128,21 +127,6 @@ def test_terms_under_another_type_above_warn(tmp_path: Path) -> None:
     assert _load(tmp_path, base=base, top=top) == [
         "'PROJECT' in 'detectors.own.terms' from base.yaml reaches no detector that uses it, "
         "so it is not masked: detector type 'presidio' from top.yaml does not use it"
-    ]
-
-
-def test_the_old_detector_key_warns_as_it_did(tmp_path: Path) -> None:
-    """Read the old way, terms under a detector type that drops them still warn."""
-    warnings = _load(
-        tmp_path,
-        base="detector:\n  type: regex\n  terms: {PROJECT: [kestrel]}\n",
-        top="include: base.yaml\ndetector: {type: presidio}\n",
-    )
-
-    assert warnings == [
-        "'detector' is deprecated; write 'detectors.regex' (removed in 0.4.0)",
-        "'PROJECT' in 'detectors.regex.terms' from base.yaml reaches no detector that uses it, "
-        "so it is not masked: detector type 'presidio' from top.yaml does not use it",
     ]
 
 

@@ -486,12 +486,7 @@ def _default_features() -> dict[str, FeatureConfig]:
 
 
 class Settings(BaseModel):
-    """Top-level Privyx settings.
-
-    A key it does not define is refused, so a setting renamed in 0.3.0 and
-    given here by its old name fails rather than doing nothing: the loader
-    reads the old names of a file with a warning.
-    """
+    """Top-level Privyx settings, with unknown keys refused."""
 
     model_config = ConfigDict(hide_input_in_errors=True, extra="forbid")
 
@@ -499,9 +494,8 @@ class Settings(BaseModel):
     log: LogConfig = Field(default_factory=LogConfig)
     #: Where requests go when that is not the provider's own ``base_url``: a
     #: profile's ``upstream``, or the agent endpoint ``privyx run`` follows.
-    #: Set by the loader, not written in a file (where ``upstream_url`` is the
-    #: deprecated name of ``provider.base_url``); empty means the provider's
-    #: own.  See :func:`privyx.providers.resolve_base_url`.
+    #: Set by the loader; empty means the provider's own URL.
+    #: See :func:`privyx.providers.resolve_base_url`.
     upstream_url: str = ""
     vault: VaultConfig = Field(default_factory=VaultConfig)
     #: The detectors, by name, run in this order; their spans are pooled.

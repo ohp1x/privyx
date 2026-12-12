@@ -1,4 +1,4 @@
-"""`privyx config` — show, change, check, and migrate the configuration."""
+"""`privyx config` — show, change, and check the configuration."""
 
 from __future__ import annotations
 
@@ -9,35 +9,17 @@ from typing import Any
 
 import click
 
-from privyx.cli._options import config_options, deprecated, fail, json_option
+from privyx.cli._options import fail, json_option
 
 
 @click.group("config", invoke_without_command=True)
-@click.option("--show", is_flag=True, hidden=True)
-@click.option("--sources", "with_sources", is_flag=True, hidden=True)
-@click.option("--path", "show_path", is_flag=True, hidden=True)
-@click.option("--schema", "show_schema", is_flag=True, hidden=True)
-@config_options
 @click.pass_context
-def config(
-    ctx: click.Context, show: bool, with_sources: bool, show_path: bool, show_schema: bool
-) -> None:
-    """Show, change, check, and migrate the configuration.
+def config(ctx: click.Context) -> None:
+    """Show, change, and check the configuration.
 
     Without a command, a summary of the settings in use.
     """
-    if ctx.invoked_subcommand is not None:
-        return
-    if show_schema:
-        deprecated("`privyx config --schema`", "`privyx config schema`")
-        ctx.invoke(schema)
-    elif show or with_sources:
-        deprecated("`privyx config --show` and `--sources`", "`privyx config show [--sources]`")
-        ctx.invoke(show_cmd, with_sources=with_sources)
-    elif show_path:
-        deprecated("`privyx config --path`", "`privyx config path`")
-        ctx.invoke(path)
-    else:
+    if ctx.invoked_subcommand is None:
         _summary()
 
 
@@ -257,56 +239,6 @@ def validate(file: Path | None) -> None:
     click.echo("valid")
 
 
-@config.command("migrate")
-@click.argument(
-    "file", required=False, type=click.Path(exists=True, dir_okay=False, path_type=Path)
-)
-@click.option(
-    "--write", is_flag=True, help="Rewrite the file, keeping it as FILE.bak; comments are lost."
-)
-def migrate(file: Path | None, write: bool) -> None:
-    """Print FILE, or each config file in use, with the keys renamed in 0.3.0.
-
-    A file with nothing to rename is printed as it is.  Old keys still work,
-    with a warning, until 0.4.0.
-    """
-    from privyx.app import Privyx
-    from privyx.core import PrivyxError
-
-    app = Privyx()
-    try:
-        files = [file] if file is not None else app.config.files()
-        done = [app.config.migrate(f, write=write) for f in files]
-    except PrivyxError as exc:
-        fail(exc)
-    for migrated in done:
-        if migrated.left:
-            click.echo(
-                f"{migrated.file}: left {', '.join(migrated.left)} as written: moving it could "
-                "change what another operator type in the config uses; "
-                "write the value where that type is picked",
-                err=True,
-            )
-        if not migrated.renamed:
-            if not migrated.left:
-                click.echo(f"{migrated.file}: nothing to migrate", err=True)
-            if write:
-                continue
-        elif migrated.backup is not None:
-            click.echo(
-                f"Rewrote {migrated.file}, without its comments; it was kept as {migrated.backup}",
-                err=True,
-            )
-            continue
-        if len(done) > 1:
-            click.echo(f"# {migrated.file}")
-        # A file printed as it is may end without a newline: the next header
-        # must still start a line.
-        click.echo(migrated.text, nl=len(done) > 1 and not migrated.text.endswith("\n"))
-    if not write and any(m.renamed for m in done):
-        click.echo("Comments are not kept; --write rewrites the file, with a backup.", err=True)
-
-
 @config.command("edit")
 @click.option("--project", is_flag=True, help="Edit this directory's config file instead.")
 def edit(project: bool) -> None:
@@ -420,20 +352,3 @@ def routes() -> None:
         click.echo(f"{route:<{width}}  {kind}")
     click.echo("")
     click.echo(f"Other paths: {found.other}")
-
-
-@click.command("trust", hidden=True)
-@click.pass_context
-def trust_alias(ctx: click.Context) -> None:
-    """Trust this directory's config files (use `privyx config trust`)."""
-    deprecated("`privyx trust`", "`privyx config trust`")
-    ctx.invoke(trust)
-
-
-@click.command("lint", hidden=True)
-@config_options
-@click.pass_context
-def lint_alias(ctx: click.Context) -> None:
-    """Show terms and values that are not masked (use `privyx config lint`)."""
-    deprecated("`privyx lint`", "`privyx config lint`")
-    ctx.invoke(lint)

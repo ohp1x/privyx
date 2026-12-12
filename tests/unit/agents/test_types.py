@@ -12,7 +12,7 @@ from privyx import load_config
 from privyx.agents import Agent as AgentKind
 from privyx.agents import client_metadata
 from privyx.agents._base import LaunchContext
-from privyx.app import Privyx, read_config
+from privyx.app import Privyx
 from privyx.cli.main import cli
 from privyx.core import ConfigError
 
@@ -21,31 +21,6 @@ def _config(tmp_path: Path, data: dict[str, object]) -> Path:
     path = tmp_path / "privyx.yaml"
     path.write_text(yaml.safe_dump(data), encoding="utf-8")
     return path
-
-
-def test_adapter_is_read_as_the_type_with_a_warning(tmp_path: Path) -> None:
-    config = _config(tmp_path, {"agents": {"work": {"command": "wrap", "adapter": "codex"}}})
-    warnings: list[str] = []
-
-    loaded = read_config(config)
-    warnings = loaded.warnings
-    settings = loaded.settings
-
-    assert settings.agents["work"].type == "codex"
-    assert "adapter" not in (settings.agents["work"].model_extra or {})
-    assert warnings == [
-        "'agents.work.adapter' is deprecated; write 'type: codex' (removed in 0.4.0)"
-    ]
-
-
-def test_adapter_auto_leaves_the_type_to_the_command(tmp_path: Path) -> None:
-    config = _config(tmp_path, {"agents": {"mine": {"command": "/opt/codex", "adapter": "auto"}}})
-    warnings: list[str] = []
-
-    loaded = read_config(config)
-    warnings = loaded.warnings
-    assert loaded.settings.agents["mine"].type == "codex"
-    assert warnings == ["'agents.mine.adapter' is deprecated; leave out 'type' (removed in 0.4.0)"]
 
 
 def test_a_profile_takes_the_options_of_its_type_only(tmp_path: Path) -> None:

@@ -209,3 +209,92 @@ def test_a_type_from_the_environment_keeps_a_reference_in_a_profile(
     monkeypatch.setenv("PRIVYX_VAULT__DSN", "sqlite+aiosqlite:///x.db")
 
     assert load_config(path).vault.model_dump()["dsn"] == "sqlite+aiosqlite:///x.db"
+
+
+@pytest.mark.parametrize(
+    ("alias", "path", "value"),
+    [
+        ("HOST", "SERVER__HOST", "0.0.0.0"),
+        ("PORT", "SERVER__PORT", "8001"),
+        ("SSL_CERTFILE", "SERVER__TLS__CERTFILE", "cert.pem"),
+        ("SSL_KEYFILE", "SERVER__TLS__KEYFILE", "key.pem"),
+        ("SSL_KEYFILE_PASSWORD", "SERVER__TLS__KEYFILE_PASSWORD", "example"),
+        ("SSL_CA_CERTS", "SERVER__TLS__CA_CERTS", "ca.pem"),
+        ("TLS_CERTFILE", "SERVER__TLS__CERTFILE", "cert.pem"),
+        ("TLS_KEYFILE", "SERVER__TLS__KEYFILE", "key.pem"),
+        ("TLS_KEYFILE_PASSWORD", "SERVER__TLS__KEYFILE_PASSWORD", "example"),
+        ("TLS_CA_CERTS", "SERVER__TLS__CA_CERTS", "ca.pem"),
+        ("LOG_LEVEL", "LOG__LEVEL", "debug"),
+        ("LOGGING", "LOG__FORMAT", "json"),
+        ("LOG_FILE", "LOG__FILE", "example.log"),
+        ("API_KEY", "PROVIDER__API_KEY", "example-key"),
+        ("UPSTREAM_URL", "PROVIDER__BASE_URL", "https://example.com"),
+        ("OPENAI_API_KEY", "PROVIDERS__OPENAI__API_KEY", "example-key"),
+        ("ANTHROPIC_API_KEY", "PROVIDERS__ANTHROPIC__API_KEY", "example-key"),
+        ("GOOGLE_API_KEY", "PROVIDERS__GOOGLE__API_KEY", "example-key"),
+        ("VAULT", "VAULT__TYPE", "redis"),
+        ("VAULT_DSN", "VAULT__DSN", "sqlite+aiosqlite:///example.db"),
+        ("REDIS_URL", "VAULT__REDIS_URL", "redis://localhost:6379/0"),
+        ("VAULT_TTL", "VAULT__TTL", "60"),
+        ("ANCHOR_SECRET", "ANCHOR__SECRET", "example-secret"),
+        ("SESSION_STRATEGY", "SESSION__STRATEGY", "client"),
+        ("ENCRYPT_KEY", "OPERATOR__KEY", "ab" * 32),
+        ("TOKEN_FORMAT", "TOKEN__FORMAT", "[[{type}:{id}]]"),
+        ("TOKEN_NAMESPACE", "TOKEN__NAMESPACE", "ACME"),
+        ("DETECTOR_CACHE", "DETECTORS__REGEX__CACHE", "false"),
+        ("AUDIT_ENABLED", "FEATURES__AUDIT__ENABLED", "false"),
+        ("AUDIT_PATH", "FEATURES__AUDIT__PATH", "audit.log"),
+        ("PLUGIN_PATHS", "PLUGINS__PATHS", "plugin.py"),
+        ("PLUGIN_MODULES", "PLUGINS__MODULES", "example_plugin"),
+    ],
+)
+def test_each_env_alias_matches_its_generic_name(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, alias: str, path: str, value: str
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    if alias == "ENCRYPT_KEY":
+        monkeypatch.setenv("PRIVYX_OPERATOR__TYPE", "encrypt")
+    if alias == "VAULT_DSN":
+        monkeypatch.setenv("PRIVYX_VAULT__TYPE", "sqlite")
+    if alias == "REDIS_URL":
+        monkeypatch.setenv("PRIVYX_VAULT__TYPE", "redis")
+    if alias.startswith("PLUGIN_"):
+        (tmp_path / "plugin.py").write_text("def setup(app): pass\n", encoding="utf-8")
+        (tmp_path / "example_plugin.py").write_text("def setup(app): pass\n", encoding="utf-8")
+        monkeypatch.syspath_prepend(str(tmp_path))
+    alias_name, generic_name = f"PRIVYX_{alias}", f"PRIVYX_{path}"
+    generic_value = f"[{value}]" if alias.startswith("PLUGIN_") else value
+
+    monkeypatch.setenv(alias_name, value)
+    old = read_config()
+    assert old.warnings == []
+    monkeypatch.delenv(alias_name)
+
+    monkeypatch.setenv(generic_name, generic_value)
+    new = read_config()
+    assert new.warnings == []
+    assert new.settings.model_dump() == old.settings.model_dump()
+    assert new.sources == old.sources
+
+    monkeypatch.setenv(alias_name, value)
+    monkeypatch.setenv(generic_name, "true" if value == "false" else "different")
+    with pytest.raises(
+        ConfigError, match=f"{alias_name} and {generic_name} set .* different values"
+    ):
+        read_config()
+
+
+def test_env_provider_and_agent_selection_match_config(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    config = tmp_path / "config.yaml"
+    agents = '{"codex": {"command": "my-codex"}}'
+    config.write_text(f"provider: anthropic\nagents: {agents}\n", encoding="utf-8")
+    expected = read_config(config)
+
+    monkeypatch.setenv("PRIVYX_PROVIDER", "anthropic")
+    monkeypatch.setenv("PRIVYX_AGENTS", agents)
+    loaded = read_config()
+
+    assert expected.warnings == loaded.warnings == []
+    assert expected.settings.model_dump() == loaded.settings.model_dump()

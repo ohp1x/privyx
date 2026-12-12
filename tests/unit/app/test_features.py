@@ -54,7 +54,7 @@ async def test_an_unknown_feature_is_a_config_error() -> None:
 
 def test_privyx_features_list_shows_each_feature_and_what_it_listens_to(tmp_path: Path) -> None:
     config = tmp_path / "privyx.yaml"
-    config.write_text("proxy:\n  directive: true\n", encoding="utf-8")
+    config.write_text("features: {directive: true}\n", encoding="utf-8")
 
     result = CliRunner().invoke(cli, ["-c", str(config), "features", "list", "--events"])
 

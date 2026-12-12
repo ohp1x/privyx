@@ -7,7 +7,6 @@ from pathlib import Path
 import pytest
 
 from privyx import load_config
-from privyx.app import read_config
 from privyx.config.schema import ServerConfig, Settings, TLSConfig
 
 
@@ -51,18 +50,3 @@ def test_tls_yaml_config(tmp_path: Path) -> None:
     tls = load_config(cfg_file).server.tls
     assert tls.enabled
     assert (tls.certfile, tls.keyfile) == ("/etc/ssl/cert.pem", "/etc/ssl/key.pem")
-
-
-def test_top_level_tls_is_read_with_a_warning(tmp_path: Path) -> None:
-    cfg_file = tmp_path / "privyx_tls.yaml"
-    cfg_file.write_text(
-        "tls:\n  certfile: /etc/ssl/cert.pem\n  keyfile: /etc/ssl/key.pem\n", encoding="utf-8"
-    )
-    warnings: list[str] = []
-
-    loaded = read_config(cfg_file)
-    warnings = loaded.warnings
-    tls = loaded.settings.server.tls
-
-    assert tls.certfile == "/etc/ssl/cert.pem"
-    assert warnings == ["'tls' is deprecated; write 'server.tls' (removed in 0.4.0)"]

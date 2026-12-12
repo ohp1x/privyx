@@ -1,8 +1,8 @@
 """Encryption-based operator — reversible tokens backed by ciphertext at rest.
 
-Like :class:`~privyx.operators.HashOperator`, this replaces each
+The operator replaces each
 detected span with a codec token and relies on the session vault to reverse it.
-The difference is *what the vault stores*: ``hash``/``pseudonym`` keep the
+The difference is *what the vault stores*: ``pseudonym`` keeps the
 plaintext there, while ``encrypt`` keeps the **ciphertext** and decrypts on
 restore.  So a leaked or shared vault exposes no plaintext PII — the gap
 ``docs/security/cryptography.md`` calls out ("v0.1 stores session mappings in

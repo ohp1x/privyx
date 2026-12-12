@@ -841,7 +841,7 @@ async def test_both_apps_serve_plugin_routes_before_their_own() -> None:
 async def test_engine_uses_the_components_added_in_code(tmp_path: Path) -> None:
     from privyx.core import Detection
 
-    config = _config(tmp_path, {"detector": [{"type": "regex"}, {"type": "codeword"}]})
+    config = _config(tmp_path, {"detectors": {"regex": {}, "codeword": {}}})
     px = Privyx(config, anchor={"secret": ""})  # counter tokens
 
     @px.add

@@ -1185,7 +1185,7 @@ async def test_dlp_check_counts_the_fixed_text_it_writes_for_a_copy() -> None:
 
 @pytest.mark.parametrize(
     "operator",
-    [{"type": name} for name in ("pseudonym", "redact", "hash", "fpe", "partial", "faker")]
+    [{"type": name} for name in ("pseudonym", "redact", "fpe", "partial", "faker")]
     + [{"type": "encrypt", "key": "ab" * 32}],
 )
 async def test_dlp_check_masks_a_copy_of_a_credential_glued_to_other_text(

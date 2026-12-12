@@ -24,7 +24,7 @@ ann@example.com  →  <PRIVYX_EMAIL_E55D8A16FDB2F399>
 
 ## Session storage
 
-With `pseudonym`, `hash`, `faker`, `fpe`, and `partial`, the vault stores each
+With `pseudonym`, `faker`, `fpe`, and `partial`, the vault stores each
 original value in plain text. That is acceptable only when the vault itself is
 protected: Redis access control, owner-only permissions on the SQLite file.
 

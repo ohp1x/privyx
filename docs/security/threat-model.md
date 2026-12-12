@@ -45,7 +45,7 @@ Client ──► [Privyx] ──► Provider
 | Threat | Mitigation |
 |---|---|
 | The provider, or anyone with access to its logs or stored conversations, reads sensitive values | Detected values are replaced before a request is forwarded. A request that cannot be masked is not forwarded. Inside the masked parts of a request, a field Privyx does not know is masked, not passed through. |
-| The provider infers a value from its token | A counter token (`<PRIVYX_EMAIL_1>`) carries nothing of the value. An anchored token carries a keyed HMAC, 64 bits of it by default ([`operator.id_length`](../guide/masking.md#id-length)), which cannot be tested without the secret. A `hash` token is unkeyed and can be matched by guessing; see [Masking](../guide/masking.md#hash). |
+| The provider infers a value from its token | A counter token (`<PRIVYX_EMAIL_1>`) carries nothing of the value. An anchored token carries a keyed HMAC, 64 bits of it by default ([`operator.id_length`](../guide/masking.md#id-length)), which cannot be tested without the secret. |
 | Someone obtains a copy of the vault or of a map file | The SQLite file and map files are created readable by their owner only. `vault.ttl` limits how long a session exists. `operator.type: encrypt` stores AES-256-GCM ciphertext instead of plaintext (see [Cryptography](cryptography.md)); the other operators store plaintext and rely on the vault being protected. |
 | Logs or the audit trail leak values | Logging never prints request or reply text at the default level. The audit trail records entity types and counts, and an error's class name, never its message. Error responses do not quote the request. A debug `log.file` can hold original values and is created readable by its owner only. On POSIX, existing log files with another owner or permissions beyond `0600` are rejected before writing. |
 | A reply tricks Privyx into revealing data | Restoring replaces only tokens that the request's own session issued. A token-shaped string from anywhere else is left as written. |
@@ -88,7 +88,7 @@ Client ──► [Privyx] ──► Provider
 - **Side channels.** The provider sees that a value existed, its entity type,
   when two values are equal, and the length and timing of the conversation.
 - **Key rotation for active sessions.**
-- **Encryption at rest for the default operators** (`pseudonym`, `hash`,
+- **Encryption at rest for the default operators** (`pseudonym`,
   `faker`, `fpe`, `partial`). Use `operator.type: encrypt` where this matters.
 
 Report a suspected vulnerability privately; see the

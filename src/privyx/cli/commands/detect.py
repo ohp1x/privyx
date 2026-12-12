@@ -7,13 +7,10 @@ import sys
 
 import click
 
-from privyx.cli._options import config_options
-
 
 @click.command()
 @click.argument("text", nargs=-1, required=False)
 @click.option("--stdin", "use_stdin", is_flag=True, help="Read text from stdin")
-@config_options
 @click.option("--policy/--no-policy", default=True, help="Apply the configured policy")
 @click.option("--transform", is_flag=True, help="Also show the pseudonymized text")
 @click.option(

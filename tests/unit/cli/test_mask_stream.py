@@ -78,7 +78,7 @@ def _cli(*args: str) -> subprocess.Popen[bytes]:
 
 @pytest.mark.parametrize("operator", ["pseudonym", "fpe"])
 def test_restore_follows_a_masking_pipe_on_a_new_session(config: Path, operator: str) -> None:
-    """`pipe | ... | pipe --restore` on a session neither has seen yet.
+    """`mask --stream | ... | unmask --stream` on a session neither has seen yet.
 
     Both start together, so restore must not look the session up before its
     first line, and must see what masking adds after it started, also when
@@ -298,20 +298,6 @@ cli()
         for proc in processes:
             proc.kill()
             proc.wait(timeout=10)
-
-
-def test_pipe_is_an_alias_with_a_warning(config: Path) -> None:
-    runner = CliRunner()
-    masked = runner.invoke(cli, ["-c", str(config), "pipe", "--session", "s1"], input=f"{EMAIL}\n")
-    restored = runner.invoke(
-        cli, ["-c", str(config), "pipe", "--session", "s1", "--restore"], input=masked.stdout
-    )
-
-    assert (masked.exit_code, restored.exit_code) == (0, 0)
-    assert masked.stdout == "<PRIVYX_EMAIL_1>\n"
-    assert restored.stdout == f"{EMAIL}\n"
-    assert "`privyx pipe` is deprecated; use `privyx mask --stream`" in masked.stderr
-    assert "`privyx unmask --stream`" in restored.stderr
 
 
 def test_stream_reads_stdin_only(config: Path) -> None:

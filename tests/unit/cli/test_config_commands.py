@@ -1,4 +1,4 @@
-"""`privyx config` get, set, unset, explain, validate, migrate, edit; `features`; `plugin`."""
+"""`privyx config` get, set, unset, explain, validate, edit; `features`; `plugin`."""
 
 from __future__ import annotations
 
@@ -368,24 +368,6 @@ def test_a_project_file_that_includes_the_managed_one_stays_trusted(
     assert is_trusted(top) and is_trusted(managed)
 
 
-def test_migrate_write_keeps_each_backup_with_the_mode_of_the_file(
-    runner: CliRunner, tmp_path: Path
-) -> None:
-    path = tmp_path / "mine.yaml"
-    path.write_text("port: 8001\n", encoding="utf-8")
-    path.chmod(0o600)
-    (tmp_path / "mine.yaml.bak").write_text("earlier\n", encoding="utf-8")
-
-    result = runner.invoke(cli, ["config", "migrate", str(path), "--write"])
-
-    assert result.exit_code == 0, result.output
-    assert (tmp_path / "mine.yaml.bak").read_text(encoding="utf-8") == "earlier\n"
-    backup = tmp_path / "mine.yaml.bak.1"
-    assert backup.read_text(encoding="utf-8") == "port: 8001\n"
-    assert stat.S_IMODE(backup.stat().st_mode) == 0o600
-    assert stat.S_IMODE(path.stat().st_mode) == 0o600
-
-
 def test_validate_names_the_old_keys_and_fails_on_an_invalid_config(
     runner: CliRunner, tmp_path: Path
 ) -> None:
@@ -397,54 +379,10 @@ def test_validate_names_the_old_keys_and_fails_on_an_invalid_config(
     checked = runner.invoke(cli, ["config", "validate", str(old)])
     failed = runner.invoke(cli, ["config", "validate", str(bad)])
 
-    assert checked.exit_code == 0
-    assert checked.stdout == "valid\n"
-    assert "'port' is deprecated; write 'server.port'" in checked.stderr
+    assert checked.exit_code == 1
+    assert "unknown setting 'port'" in checked.stderr
+    assert "write 'server.port'" in checked.stderr
     assert failed.exit_code == 1
-
-
-def test_migrate_prints_the_new_config_and_write_keeps_a_trusted_backup(
-    runner: CliRunner, tmp_path: Path
-) -> None:
-    project = tmp_path / "privyx.yaml"
-    project.write_text("# mine\nport: 8001\ndetector:\n  terms: {P: [ann]}\n", encoding="utf-8")
-    trust(project)
-
-    printed = runner.invoke(cli, ["config", "migrate", str(project)])
-    written = runner.invoke(cli, ["config", "migrate", str(project), "--write"])
-
-    assert yaml.safe_load(printed.stdout) == {
-        "server": {"port": 8001},
-        "detectors": {"regex": {"terms": {"P": ["ann"]}}},
-    }
-    assert "Comments are not kept" in printed.stderr
-    assert written.exit_code == 0, written.output
-    assert (tmp_path / "privyx.yaml.bak").read_text(encoding="utf-8").startswith("# mine")
-    assert yaml.safe_load(project.read_text(encoding="utf-8"))["server"] == {"port": 8001}
-    assert is_trusted(project)
-    again = runner.invoke(cli, ["config", "migrate", str(project)])
-    assert "nothing to migrate" in again.stderr
-
-
-def test_migrate_prints_a_file_with_nothing_to_rename_as_it_is(
-    runner: CliRunner, home: Path, tmp_path: Path
-) -> None:
-    user = home / ".privyx" / "config.yaml"
-    user.parent.mkdir()
-    user.write_text("# mine\ndetectors:\n  regex:\n    terms: {P: [ann]}", encoding="utf-8")
-    project = tmp_path / "privyx.yaml"
-    project.write_text("port: 8001\n", encoding="utf-8")
-    trust(project)
-
-    one = runner.invoke(cli, ["config", "migrate", str(user)])
-    each = runner.invoke(cli, ["config", "migrate"])
-
-    # `config migrate FILE > new.yaml` must not write an empty config, losing the terms.
-    assert one.exit_code == 0, one.output
-    assert one.stdout == user.read_text(encoding="utf-8")
-    assert "nothing to migrate" in one.stderr
-    assert each.exit_code == 0, each.output
-    assert f"terms: {{P: [ann]}}\n# {project}\nserver:\n  port: 8001\n" in each.stdout
 
 
 def test_routes_shows_the_masked_paths(runner: CliRunner) -> None:
@@ -521,8 +459,8 @@ def test_edit_opens_the_config_file_and_checks_it(
     result = runner.invoke(cli, ["config", "edit"])
 
     assert opened == [str(home / ".privyx" / "config.yaml")]
-    assert result.exit_code == 0, result.output
-    assert "'port' is deprecated" in result.stderr
+    assert result.exit_code == 1, result.output
+    assert "unknown setting 'port'" in result.stderr
 
 
 def test_config_changed_is_heard_without_the_value(home: Path) -> None:
@@ -637,19 +575,6 @@ def test_session_list_and_audit_stats_write_json(runner: CliRunner, tmp_path: Pa
 
     assert sessions == {"vault": "memory", "sessions": []}
     assert stats["events"] == {"proxy.request": 1}
-
-
-def test_hook_install_and_its_old_name(runner: CliRunner, tmp_path: Path) -> None:
-    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
-
-    installed = runner.invoke(cli, ["hook", "install"])
-    again = runner.invoke(cli, ["install-hook"])
-
-    hook = tmp_path / ".git" / "hooks" / "pre-commit"
-    assert installed.exit_code == 0, installed.output
-    assert "# Installed by `privyx hook install`." in hook.read_text(encoding="utf-8")
-    assert again.exit_code == 0, again.output
-    assert "`privyx install-hook` is deprecated; use `privyx hook install`" in again.stderr
 
 
 def test_a_hook_of_an_earlier_version_is_replaced(runner: CliRunner, tmp_path: Path) -> None:

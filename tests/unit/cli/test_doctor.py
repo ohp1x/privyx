@@ -25,13 +25,10 @@ def isolated(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir(tmp_path)
 
 
-@pytest.mark.parametrize("field", ["upstream_url", "provider.base_url"])
-def test_doctor_redacts_url_credentials(tmp_path: Path, field: str) -> None:
+def test_doctor_redacts_url_credentials(tmp_path: Path) -> None:
     config = tmp_path / "config.yaml"
     url = "https://alice:example-password@example.com/v1?key=example-query#example-fragment"
-    config.write_text(
-        f"upstream_url: {url}\n" if field == "upstream_url" else f"provider:\n  base_url: {url}\n"
-    )
+    config.write_text(f"provider:\n  base_url: {url}\n")
 
     result = CliRunner().invoke(cli, ["-c", str(config), "doctor"])
 
@@ -187,7 +184,7 @@ def test_doctor_restores_configured_terms_without_printing_them(tmp_path: Path, 
         assert term not in result.output
 
 
-@pytest.mark.parametrize("operator", ["redact", "hash", "partial", "encrypt"])
+@pytest.mark.parametrize("operator", ["redact", "partial", "encrypt"])
 def test_doctor_handles_configured_operators(tmp_path: Path, operator: str) -> None:
     config = tmp_path / "config.yaml"
     key = f"  key: '{'ab' * 32}'\n" if operator == "encrypt" else ""

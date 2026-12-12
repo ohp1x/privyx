@@ -189,8 +189,7 @@
           "anyOf": [
             {
               "enum": [
-                "hmac",
-                "pasp"
+                "hmac"
               ]
             },
             {
@@ -207,8 +206,7 @@
             "properties": {
               "type": {
                 "enum": [
-                  "hmac",
-                  "pasp"
+                  "hmac"
                 ]
               }
             }
@@ -564,7 +562,6 @@
                 "encrypt",
                 "faker",
                 "fpe",
-                "hash",
                 "partial",
                 "pseudonym",
                 "redact"
@@ -656,61 +653,6 @@
                 "default": "[REDACTED]",
                 "title": "Text",
                 "type": "string"
-              },
-              "token": {
-                "type": "string",
-                "description": "Write text.",
-                "deprecated": true
-              }
-            },
-            "additionalProperties": false
-          }
-        },
-        {
-          "if": {
-            "properties": {
-              "type": {
-                "enum": [
-                  "hash"
-                ]
-              }
-            },
-            "required": [
-              "type"
-            ]
-          },
-          "then": {
-            "properties": {
-              "type": true,
-              "id_length": {
-                "title": "Id Length",
-                "anyOf": [
-                  {
-                    "default": 12,
-                    "maximum": 64,
-                    "minimum": 6,
-                    "type": "integer"
-                  },
-                  {
-                    "type": "string",
-                    "pattern": "\\$\\{"
-                  }
-                ]
-              },
-              "length": {
-                "description": "Write id_length.",
-                "anyOf": [
-                  {
-                    "type": "integer",
-                    "minimum": 6,
-                    "maximum": 64,
-                    "deprecated": true
-                  },
-                  {
-                    "type": "string",
-                    "pattern": "\\$\\{"
-                  }
-                ]
               }
             },
             "additionalProperties": false
@@ -1098,21 +1040,6 @@
           ],
           "default": null,
           "title": "Max Connections"
-        },
-        "openai_api_key": {
-          "type": "string",
-          "description": "Write providers.openai.api_key.",
-          "deprecated": true
-        },
-        "anthropic_api_key": {
-          "type": "string",
-          "description": "Write providers.anthropic.api_key.",
-          "deprecated": true
-        },
-        "google_api_key": {
-          "type": "string",
-          "description": "Write providers.google.api_key.",
-          "deprecated": true
         }
       },
       "title": "ProviderConfig",
@@ -1141,22 +1068,7 @@
               "path_mapping": true,
               "timeout": true,
               "connect_timeout": true,
-              "max_connections": true,
-              "openai_api_key": {
-                "type": "string",
-                "description": "Write providers.openai.api_key.",
-                "deprecated": true
-              },
-              "anthropic_api_key": {
-                "type": "string",
-                "description": "Write providers.anthropic.api_key.",
-                "deprecated": true
-              },
-              "google_api_key": {
-                "type": "string",
-                "description": "Write providers.google.api_key.",
-                "deprecated": true
-              }
+              "max_connections": true
             },
             "additionalProperties": false
           }
@@ -1233,91 +1145,6 @@
           "default": "~/.privyx/tap",
           "title": "Tap Dir",
           "type": "string"
-        },
-        "forward_client_auth": {
-          "title": "Forward Client Auth",
-          "anyOf": [
-            {
-              "default": true,
-              "type": "boolean"
-            },
-            {
-              "type": "string",
-              "pattern": "\\$\\{"
-            }
-          ],
-          "deprecated": true,
-          "description": "Write provider.forward_client_auth."
-        },
-        "path_mapping": {
-          "$ref": "#/$defs/PathMappingConfig",
-          "deprecated": true,
-          "description": "Write provider.path_mapping."
-        },
-        "timeout": {
-          "title": "Timeout",
-          "anyOf": [
-            {
-              "default": 300.0,
-              "exclusiveMinimum": 0,
-              "type": "number"
-            },
-            {
-              "type": "string",
-              "pattern": "\\$\\{"
-            }
-          ],
-          "deprecated": true,
-          "description": "Write provider.timeout."
-        },
-        "connect_timeout": {
-          "title": "Connect Timeout",
-          "anyOf": [
-            {
-              "default": 10.0,
-              "exclusiveMinimum": 0,
-              "type": "number"
-            },
-            {
-              "type": "string",
-              "pattern": "\\$\\{"
-            }
-          ],
-          "deprecated": true,
-          "description": "Write provider.connect_timeout."
-        },
-        "max_connections": {
-          "anyOf": [
-            {
-              "anyOf": [
-                {
-                  "exclusiveMinimum": 0,
-                  "type": "integer"
-                },
-                {
-                  "type": "string",
-                  "pattern": "\\$\\{"
-                }
-              ]
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Max Connections",
-          "deprecated": true,
-          "description": "Write provider.max_connections."
-        },
-        "directive": {
-          "type": "boolean",
-          "deprecated": true,
-          "description": "Write features.directive."
-        },
-        "cache_control": {
-          "type": "boolean",
-          "deprecated": true,
-          "description": "Write features.cache_control."
         }
       },
       "title": "ProxyConfig",
@@ -1453,21 +1280,6 @@
           "default": "",
           "title": "Label Format",
           "type": "string"
-        },
-        "id_length": {
-          "description": "Write operator.id_length.",
-          "anyOf": [
-            {
-              "type": "integer",
-              "minimum": 6,
-              "maximum": 64,
-              "deprecated": true
-            },
-            {
-              "type": "string",
-              "pattern": "\\$\\{"
-            }
-          ]
         }
       },
       "title": "TokenConfig",
@@ -2287,13 +2099,6 @@
         "log": {
           "$ref": "#/$defs/LogConfig"
         },
-        "upstream_url": {
-          "default": "",
-          "title": "Upstream Url",
-          "type": "string",
-          "deprecated": true,
-          "description": "Write provider.base_url."
-        },
         "vault": {
           "$ref": "#/$defs/VaultConfig"
         },
@@ -2363,142 +2168,6 @@
               "pattern": "\\$\\{"
             }
           ]
-        },
-        "host": {
-          "default": "127.0.0.1",
-          "title": "Host",
-          "type": "string",
-          "deprecated": true,
-          "description": "Write server.host."
-        },
-        "port": {
-          "title": "Port",
-          "anyOf": [
-            {
-              "default": 8000,
-              "maximum": 65535,
-              "minimum": 0,
-              "type": "integer"
-            },
-            {
-              "type": "string",
-              "pattern": "\\$\\{"
-            }
-          ],
-          "deprecated": true,
-          "description": "Write server.port."
-        },
-        "tls": {
-          "$ref": "#/$defs/TLSConfig",
-          "deprecated": true,
-          "description": "Write server.tls."
-        },
-        "log_level": {
-          "default": "info",
-          "title": "Level",
-          "type": "string",
-          "deprecated": true,
-          "description": "Write log.level."
-        },
-        "logging": {
-          "default": "text",
-          "title": "Format",
-          "type": "string",
-          "deprecated": true,
-          "description": "Write log.format."
-        },
-        "log_file": {
-          "default": "",
-          "title": "File",
-          "type": "string",
-          "deprecated": true,
-          "description": "Write log.file."
-        },
-        "detector": {
-          "anyOf": [
-            {
-              "type": "object",
-              "properties": {
-                "type": {
-                  "type": "string"
-                }
-              }
-            },
-            {
-              "type": "array",
-              "items": {
-                "type": "object",
-                "properties": {
-                  "type": {
-                    "type": "string"
-                  }
-                }
-              }
-            }
-          ],
-          "deprecated": true,
-          "description": "Write detectors, with an entry per detector."
-        },
-        "audit": {
-          "type": "object",
-          "deprecated": true,
-          "description": "Write features.audit, and proxy.tap and proxy.tap_dir.",
-          "properties": {
-            "enabled": {
-              "anyOf": [
-                {
-                  "type": "boolean"
-                },
-                {
-                  "type": "string",
-                  "pattern": "\\$\\{"
-                }
-              ]
-            },
-            "path": {
-              "type": "string"
-            },
-            "tap": {
-              "anyOf": [
-                {
-                  "type": "boolean"
-                },
-                {
-                  "type": "string",
-                  "pattern": "\\$\\{"
-                }
-              ]
-            },
-            "tap_dir": {
-              "type": "string"
-            },
-            "prices": {
-              "type": "object",
-              "additionalProperties": {
-                "$ref": "#/$defs/ModelPrice"
-              }
-            }
-          },
-          "additionalProperties": false
-        },
-        "tracing": {
-          "type": "object",
-          "deprecated": true,
-          "description": "Write features.tracing.",
-          "properties": {
-            "enabled": {
-              "anyOf": [
-                {
-                  "type": "boolean"
-                },
-                {
-                  "type": "string",
-                  "pattern": "\\$\\{"
-                }
-              ]
-            }
-          },
-          "additionalProperties": false
         }
       },
       "additionalProperties": false
@@ -2562,162 +2231,19 @@
               "pattern": "\\$\\{"
             }
           ]
-        },
-        "host": {
-          "default": "127.0.0.1",
-          "title": "Host",
-          "type": "string",
-          "deprecated": true,
-          "description": "Write server.host."
-        },
-        "port": {
-          "title": "Port",
-          "anyOf": [
-            {
-              "default": 8000,
-              "maximum": 65535,
-              "minimum": 0,
-              "type": "integer"
-            },
-            {
-              "type": "string",
-              "pattern": "\\$\\{"
-            }
-          ],
-          "deprecated": true,
-          "description": "Write server.port."
-        },
-        "tls": {
-          "$ref": "#/$defs/TLSConfig",
-          "deprecated": true,
-          "description": "Write server.tls."
-        },
-        "log_level": {
-          "default": "info",
-          "title": "Level",
-          "type": "string",
-          "deprecated": true,
-          "description": "Write log.level."
-        },
-        "logging": {
-          "default": "text",
-          "title": "Format",
-          "type": "string",
-          "deprecated": true,
-          "description": "Write log.format."
-        },
-        "log_file": {
-          "default": "",
-          "title": "File",
-          "type": "string",
-          "deprecated": true,
-          "description": "Write log.file."
-        },
-        "detector": {
-          "anyOf": [
-            {
-              "type": "object",
-              "properties": {
-                "type": {
-                  "type": "string"
-                }
-              }
-            },
-            {
-              "type": "array",
-              "items": {
-                "type": "object",
-                "properties": {
-                  "type": {
-                    "type": "string"
-                  }
-                }
-              }
-            }
-          ],
-          "deprecated": true,
-          "description": "Write detectors, with an entry per detector."
-        },
-        "audit": {
-          "type": "object",
-          "deprecated": true,
-          "description": "Write features.audit, and proxy.tap and proxy.tap_dir.",
-          "properties": {
-            "enabled": {
-              "anyOf": [
-                {
-                  "type": "boolean"
-                },
-                {
-                  "type": "string",
-                  "pattern": "\\$\\{"
-                }
-              ]
-            },
-            "path": {
-              "type": "string"
-            },
-            "tap": {
-              "anyOf": [
-                {
-                  "type": "boolean"
-                },
-                {
-                  "type": "string",
-                  "pattern": "\\$\\{"
-                }
-              ]
-            },
-            "tap_dir": {
-              "type": "string"
-            },
-            "prices": {
-              "type": "object",
-              "additionalProperties": {
-                "$ref": "#/$defs/ModelPrice"
-              }
-            }
-          },
-          "additionalProperties": false
-        },
-        "tracing": {
-          "type": "object",
-          "deprecated": true,
-          "description": "Write features.tracing.",
-          "properties": {
-            "enabled": {
-              "anyOf": [
-                {
-                  "type": "boolean"
-                },
-                {
-                  "type": "string",
-                  "pattern": "\\$\\{"
-                }
-              ]
-            }
-          },
-          "additionalProperties": false
         }
       },
       "additionalProperties": false
     }
   },
   "additionalProperties": false,
-  "description": "Top-level Privyx settings.\n\nA key it does not define is refused, so a setting renamed in 0.3.0 and\ngiven here by its old name fails rather than doing nothing: the loader\nreads the old names of a file with a warning.",
+  "description": "Top-level Privyx settings, with unknown keys refused.",
   "properties": {
     "server": {
       "$ref": "#/$defs/ServerConfig"
     },
     "log": {
       "$ref": "#/$defs/LogConfig"
-    },
-    "upstream_url": {
-      "default": "",
-      "title": "Upstream Url",
-      "type": "string",
-      "deprecated": true,
-      "description": "Write provider.base_url."
     },
     "vault": {
       "$ref": "#/$defs/VaultConfig"
@@ -2816,142 +2342,6 @@
           }
         }
       ]
-    },
-    "host": {
-      "default": "127.0.0.1",
-      "title": "Host",
-      "type": "string",
-      "deprecated": true,
-      "description": "Write server.host."
-    },
-    "port": {
-      "title": "Port",
-      "anyOf": [
-        {
-          "default": 8000,
-          "maximum": 65535,
-          "minimum": 0,
-          "type": "integer"
-        },
-        {
-          "type": "string",
-          "pattern": "\\$\\{"
-        }
-      ],
-      "deprecated": true,
-      "description": "Write server.port."
-    },
-    "tls": {
-      "$ref": "#/$defs/TLSConfig",
-      "deprecated": true,
-      "description": "Write server.tls."
-    },
-    "log_level": {
-      "default": "info",
-      "title": "Level",
-      "type": "string",
-      "deprecated": true,
-      "description": "Write log.level."
-    },
-    "logging": {
-      "default": "text",
-      "title": "Format",
-      "type": "string",
-      "deprecated": true,
-      "description": "Write log.format."
-    },
-    "log_file": {
-      "default": "",
-      "title": "File",
-      "type": "string",
-      "deprecated": true,
-      "description": "Write log.file."
-    },
-    "detector": {
-      "anyOf": [
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string"
-            }
-          }
-        },
-        {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "properties": {
-              "type": {
-                "type": "string"
-              }
-            }
-          }
-        }
-      ],
-      "deprecated": true,
-      "description": "Write detectors, with an entry per detector."
-    },
-    "audit": {
-      "type": "object",
-      "deprecated": true,
-      "description": "Write features.audit, and proxy.tap and proxy.tap_dir.",
-      "properties": {
-        "enabled": {
-          "anyOf": [
-            {
-              "type": "boolean"
-            },
-            {
-              "type": "string",
-              "pattern": "\\$\\{"
-            }
-          ]
-        },
-        "path": {
-          "type": "string"
-        },
-        "tap": {
-          "anyOf": [
-            {
-              "type": "boolean"
-            },
-            {
-              "type": "string",
-              "pattern": "\\$\\{"
-            }
-          ]
-        },
-        "tap_dir": {
-          "type": "string"
-        },
-        "prices": {
-          "type": "object",
-          "additionalProperties": {
-            "$ref": "#/$defs/ModelPrice"
-          }
-        }
-      },
-      "additionalProperties": false
-    },
-    "tracing": {
-      "type": "object",
-      "deprecated": true,
-      "description": "Write features.tracing.",
-      "properties": {
-        "enabled": {
-          "anyOf": [
-            {
-              "type": "boolean"
-            },
-            {
-              "type": "string",
-              "pattern": "\\$\\{"
-            }
-          ]
-        }
-      },
-      "additionalProperties": false
     }
   },
   "title": "Settings",

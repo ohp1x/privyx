@@ -10,6 +10,26 @@ from typing import Any, NoReturn
 
 import click
 
+GLOBAL_OPTIONS = {
+    "-c": "-c FILE COMMAND",
+    "--config": "--config FILE COMMAND",
+    "--preset": "--preset NAME COMMAND",
+}
+
+
+def reject_global_options[F: Callable[..., Any]](fn: F) -> F:
+    """Reject misplaced global options on commands that forward unknown arguments."""
+
+    def reject(ctx: click.Context, param: click.Parameter, value: str | None) -> None:
+        if value is not None and isinstance(param, click.Option):
+            raise click.NoSuchOption(param.opts[0], ctx=ctx)
+
+    for option in GLOBAL_OPTIONS:
+        fn = click.option(option, hidden=True, expose_value=False, is_eager=True, callback=reject)(
+            fn
+        )
+    return fn
+
 
 def use_config(ctx: click.Context, path: str) -> None:
     """Read config file ``path`` alone in the command ``ctx`` runs, as ``-c`` does.
@@ -41,36 +61,6 @@ def fail(exc: Exception) -> NoReturn:
     """Say ``exc`` on stderr as the error, and exit with status 1."""
     click.echo(f"Error: {exc}", err=True)
     sys.exit(1)
-
-
-def deprecated(old: str, new: str) -> None:
-    """Say on stderr that ``old`` is an earlier name of ``new``, kept until 0.4.0."""
-    click.echo(f"Warning: {old} is deprecated; use {new} (removed in 0.4.0)", err=True)
-
-
-def config_options[F: Callable[..., Any]](fn: F) -> F:
-    """The ``-c`` and ``--preset`` each command took before they were global.
-
-    Hidden, and read with a warning: write them before the command,
-    ``privyx -c FILE COMMAND``.
-    """
-
-    def config(ctx: click.Context, _param: click.Parameter, value: str | None) -> None:
-        if value is not None:
-            deprecated(f"`-c` after `{ctx.command_path}`", "`privyx -c FILE ...`")
-            use_config(ctx, value)
-
-    def preset(ctx: click.Context, _param: click.Parameter, value: tuple[str, ...]) -> None:
-        if value:
-            deprecated(f"`--preset` after `{ctx.command_path}`", "`privyx --preset NAME ...`")
-            choose_presets(ctx, value)
-
-    fn = click.option("--preset", multiple=True, hidden=True, expose_value=False, callback=preset)(
-        fn
-    )
-    return click.option(
-        "--config", "-c", hidden=True, expose_value=False, callback=config, is_eager=True
-    )(fn)
 
 
 def json_option[F: Callable[..., Any]](fn: F) -> F:
