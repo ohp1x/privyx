@@ -1,5 +1,5 @@
 ---
-description: Versioning, deprecation, and what changes between Privyx 0.1, 0.2, and 0.3, with the new names of settings, commands, and Python APIs.
+description: Versioning, deprecation, and what changes between Privyx 0.1, 0.2, 0.3, and 0.4, with the new names of settings, commands, and Python APIs.
 ---
 
 # Upgrading
@@ -43,6 +43,34 @@ opt-out can remain without a deprecation warning. Tightening validation of
 previously accepted input follows the same warning period: an input that
 warns in `0.1` can first become an error in `0.2`.
 
+## From 0.2 or 0.3 to 0.4
+
+0.4 rejects the old [config keys](#config-keys) and [CLI commands and
+options](#cli-commands) accepted with warnings in 0.3. Update config files,
+including presets and agent overrides, and update scripts before upgrading.
+Existing environment aliases still work. Vaults and map files keep their
+format, and the default masking output stays the same.
+
+Use Privyx 0.3.5 to migrate an old config, including when upgrading directly
+from 0.2. With [uv](https://docs.astral.sh/uv/), preview the migrated config
+and then write it with a backup:
+
+```bash
+uvx --from privyx==0.3.5 privyx config migrate your.yaml
+uvx --from privyx==0.3.5 privyx config migrate your.yaml --write
+```
+
+Review any keys the command leaves for manual migration. Replace the old
+`hash` operator with `pseudonym` and an `anchor.secret` (use `auto` to
+create a local key). This issues different IDs for new tokens. The reserved
+`pasp` anchor was never available. Use `hmac`.
+
+Select a built-in named provider with `provider: openai`,
+`provider: anthropic`, or `provider: google` to use the corresponding
+`PRIVYX_<TYPE>_API_KEY`. If you keep an inline mapping such as
+`provider: {type: anthropic}`, set its own `provider.api_key` or
+`PRIVYX_API_KEY`. An inline provider now only uses its own credential.
+
 ## From 0.2 to 0.3
 
 0.3 gives settings, commands, and the Python API new names. The token format,
@@ -53,9 +81,9 @@ Old config keys and CLI commands keep working in 0.3.x with a warning, and are
 removed in 0.4.0. The experimental Python API and plugin interface changed at
 once in 0.3.0: their old import paths are gone.
 
-### Migrate your config
+### How migration worked in 0.3
 
-Print each config file in use with the new keys, then write them:
+With Privyx 0.3.5, print each config file in use with the new keys, then write them:
 
 ```bash
 privyx config migrate
@@ -199,9 +227,9 @@ accepts their names, so a 0.1 config that opted in keeps loading; a `yaml`
 detector, which has no built-ins, still takes them with `enable`.
 `HIGH_ENTROPY`, `ASSIGNED_SECRET`, `MRN`, and `ICD10` stay opt-in.
 
-To keep all of the 0.1 behavior:
+To keep all of the 0.1 behavior in Privyx 0.2:
 
-```yaml
+```yaml title="Privyx 0.2"
 detector:
   underscore_separates_words: false
   term_variants: false
@@ -236,7 +264,7 @@ or environment sets one. See [Anchors](masking.md#anchors).
 
 **More is masked.** With `_` as a word separator, term variants, merged terms,
 and the new built-in entities, values that 0.1 sent as is are now masked.
-Run `privyx lint -c your.yaml` and `privyx detect -c your.yaml --transform
+Run `privyx -c your.yaml config lint` and `privyx -c your.yaml detect --transform
 "..."` on representative fake data to see what your config now finds. Cold
 detection of a large text takes longer; cached text does not.
 
@@ -264,7 +292,7 @@ take only what their arguments say, as before. See the
   setting from an environment variable is still ignored. See
   [Settings per type](configuration.md#settings-per-type).
 - `operator.length`, the id length of `hash` tokens, warned outside 6 to 64
-  from 0.1.37 and is now an error there. See [`hash`](masking.md#hash).
+  from 0.1.37 and became an error in 0.2. The operator was removed in 0.4.
 
 The default operator does not change: `fpe` stays opt-in. No option is
 removed in 0.2.

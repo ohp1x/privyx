@@ -21,7 +21,6 @@ refuses a request that still holds a value masked elsewhere in it.
 | `operator.type` | `alice@example.com` becomes | Restored in replies | Vault stores | Needs |
 |---|---|---|---|---|
 | `pseudonym` (default) | `<PRIVYX_EMAIL_4FF5EF825E496E1A>` | Yes | The original | Nothing |
-| `hash` | `<PRIVYX_EMAIL_ff8d9819fc0e>` | Yes | The original | Nothing |
 | `encrypt` | `<PRIVYX_EMAIL_AAE5ECF9F12ED145>` | Yes | Ciphertext only | `privyx[crypto]` and a key |
 | `faker` | `curtisjohnson@cummings.net` | Yes | The original | `privyx[faker]` |
 | `fpe` | `user-38bc14ee@example.invalid` | Yes | The original | Nothing |
@@ -33,28 +32,6 @@ refuses a request that still holds a value masked elsewhere in it.
 Replaces each value with a numbered token. Within a session, the same value
 always gets the same token. This is the default and the right choice unless you
 need one of the properties below.
-
-### `hash`
-
-Deprecated; it is removed in 0.4.0. The token's id is a SHA-256 digest of the
-value, cut to `operator.id_length` hex characters (default `12`). The same
-value gets the same token in every session, without a secret.
-
-`operator.id_length` is between 6 and 64; another value is a configuration
-error. When two values in a session would get the same id, the later one gets
-a longer id from the same digest, so a collision never restores the wrong
-value.
-
-A short unkeyed hash can be matched by anyone who guesses the value. Use
-`pseudonym` with an [anchor](#anchors) instead, which gives the same stable
-tokens under a secret:
-
-```yaml
-operator:
-  type: pseudonym
-anchor:
-  secret: auto
-```
 
 ### `encrypt`
 
@@ -155,7 +132,7 @@ operator:
 
 ## Token format
 
-The token operators (`pseudonym`, `hash`, `encrypt`) write placeholders from
+The token operators (`pseudonym`, `encrypt`) write placeholders from
 `token.format`:
 
 ```yaml
@@ -188,8 +165,8 @@ A model may also keep only the id, and write `4FF5EF825E496E1A` for
 `<PRIVYX_EMAIL_4FF5EF825E496E1A>`. The id alone is restored when it is at least
 12 characters long, stands as a whole word, and belongs to exactly one token of
 the session. The ids of an [anchor](#anchors) and of `encrypt` at the default
-[id length](#id-length), and of `hash` at its default length, are that long. A counter (`1`) is not: it is ordinary text, so
-it is never looked for on its own.
+[id length](#id-length) qualify. Counter ids such as `1` only restore as part
+of the token.
 
 Any other change to a token is left as written. A token the session did not
 issue is never restored, whatever its form.
@@ -220,9 +197,8 @@ operator:
   id_length: 8              # <PRIVYX_EMAIL_4FF5EF82>
 ```
 
-Counter ids and `hash` do not change. A new length changes
-every token, as a new secret or key does: tokens issued before no longer match
-the same value. Below 12, an id the model writes without the rest of its token
+Counter ids stay the same. A new length, secret, or key changes the ids
+issued for the same value. Below 12, an id the model writes without the rest of its token
 is not restored, as with a counter.
 
 A short id makes two values of a session more likely to share it. The chance

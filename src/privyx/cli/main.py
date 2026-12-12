@@ -40,7 +40,7 @@ COMMANDS: dict[str, tuple[str, str]] = {
     "doctor": ("privyx.cli.commands.doctor:doctor", "Run diagnostic checks system-wide."),
     "config": (
         "privyx.cli.commands.config:config",
-        "Show, change, check, and migrate the configuration.",
+        "Show, change, and check the configuration.",
     ),
     "session": ("privyx.cli.commands.session:session", "List, show, and prune vault sessions."),
     "audit": ("privyx.cli.commands.audit:audit", "Summarize and follow the audit trail."),
@@ -56,16 +56,6 @@ COMMANDS: dict[str, tuple[str, str]] = {
     "plugin": ("privyx.cli.commands.plugin:plugin", "List the plugins loaded and installed."),
 }
 
-#: The names of earlier versions, hidden from ``privyx --help``: each runs
-#: with a warning that names its replacement, until 0.4.0.
-ALIASES: dict[str, str] = {
-    "pipe": "privyx.cli.commands.mask:pipe",
-    "trust": "privyx.cli.commands.config:trust_alias",
-    "lint": "privyx.cli.commands.config:lint_alias",
-    "inspect": "privyx.cli.commands.inspect:inspect",
-    "install-hook": "privyx.cli.commands.hook:install_hook",
-}
-
 
 class LazyGroup(click.Group):
     """A group whose commands are imported when one runs, not when they are listed."""
@@ -74,30 +64,73 @@ class LazyGroup(click.Group):
         self,
         *args: Any,
         lazy: Mapping[str, tuple[str, str]],
-        hidden: Mapping[str, str],
         **kwargs: Any,
     ) -> None:
         super().__init__(*args, **kwargs)
         self.lazy = lazy
-        self.aliases = hidden
 
     def list_commands(self, ctx: click.Context) -> list[str]:
         return list(self.lazy)
 
     def get_command(self, ctx: click.Context, cmd_name: str) -> click.Command | None:
-        where = self.lazy[cmd_name][0] if cmd_name in self.lazy else self.aliases.get(cmd_name)
-        if where is None:
+        entry = self.lazy.get(cmd_name)
+        if entry is None:
             return None
+        where, _ = entry
         module, _, name = where.partition(":")
         command: click.Command = getattr(importlib.import_module(module), name)
         return command
+
+    def resolve_command(
+        self, ctx: click.Context, args: list[str]
+    ) -> tuple[str | None, click.Command | None, list[str]]:
+        name, *rest = args
+        replacement = {
+            "trust": "config trust",
+            "lint": "config lint",
+            "install-hook": "hook install",
+            "pipe": "unmask --stream" if "--restore" in rest else "mask --stream",
+        }.get(name)
+        if name == "inspect":
+            replacement = {
+                "routes": "config routes",
+                "session": "session show",
+                "token": "session token",
+                "regex": "detect --entity NAME or privyx detect --pattern REGEX",
+            }.get(rest[0] if rest else "", "config routes, session, or detect")
+        if replacement:
+            ctx.fail(f"No such command {name!r}. Use 'privyx {replacement}'.")
+        if name == "config" and rest[:1] == ["migrate"]:
+            ctx.fail(
+                "No such command 'config migrate'. Run 'privyx config migrate' with Privyx 0.3.5."
+            )
+        return super().resolve_command(ctx, args)
+
+    def invoke(self, ctx: click.Context) -> Any:
+        try:
+            return super().invoke(ctx)
+        except (click.NoSuchOption, click.BadOptionUsage) as exc:
+            from privyx.cli._options import GLOBAL_OPTIONS
+
+            replacement = GLOBAL_OPTIONS.get(exc.option_name)
+            if exc.ctx is not None and exc.ctx.command_path == f"{ctx.command_path} config":
+                replacement = {
+                    "--show": "config show",
+                    "--sources": "config show --sources",
+                    "--schema": "config schema",
+                    "--path": "config path",
+                }.get(exc.option_name, replacement)
+            if replacement:
+                message = exc.format_message().rstrip(".")
+                raise click.UsageError(f"{message}. Use 'privyx {replacement}'.", exc.ctx) from exc
+            raise
 
     def format_commands(self, ctx: click.Context, formatter: click.HelpFormatter) -> None:
         with formatter.section("Commands"):
             formatter.write_dl([(name, line) for name, (_, line) in self.lazy.items()])
 
 
-@click.group(cls=LazyGroup, lazy=COMMANDS, hidden=ALIASES)
+@click.group(cls=LazyGroup, lazy=COMMANDS)
 @click.version_option(version=__version__, prog_name="privyx")
 @click.option("--config", "-c", "config_path", default=None, help="Read this config file alone.")
 @click.option(

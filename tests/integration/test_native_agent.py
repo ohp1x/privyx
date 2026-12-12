@@ -187,7 +187,7 @@ def _config(
                     }
                 },
                 "features": {"audit": {"path": str(tmp_path / "audit.log")}},
-                "upstream_url": upstream,
+                "provider": {"base_url": upstream},
             }
         )
     )

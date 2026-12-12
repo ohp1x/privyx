@@ -35,8 +35,8 @@ def test_dry_run_is_side_effect_free(
                 # A dry run sets up the plugins, as reading the config does,
                 # but opens none of these paths.
                 "plugins": {"paths": [str(plugin)]},
-                "log_file": str(tmp_path / "debug.log"),
-                "audit": {"path": str(tmp_path / "audit.log")},
+                "log": {"file": str(tmp_path / "debug.log")},
+                "features": {"audit": {"path": str(tmp_path / "audit.log")}},
                 "vault": {"type": "sqlite", "dsn": f"sqlite+aiosqlite:///{tmp_path}/vault.db"},
             }
         )

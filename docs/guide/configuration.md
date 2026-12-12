@@ -200,7 +200,6 @@ is the `regex` detector.
 | `operator` | `pseudonym` | `id_length`, `locale`, `seed` (`locale` and `seed` are used by [labels](masking.md#labels)) |
 | | `faker` | `locale`, `seed` |
 | | `fpe` | `seed` |
-| | `hash` (deprecated, removed in 0.4.0; use `pseudonym` with `anchor.secret`) | `id_length` |
 | | `encrypt` | `key`, `id_length` |
 | | `redact` | `text` |
 | | `partial` | none |
@@ -280,9 +279,9 @@ examples, agent profiles among them. The Docker image ships them under
 
 ### `server`
 
-Where `privyx proxy` listens and how many processes serve it. A file written
-with the older top-level `host`, `port`, and `tls` keys is still read, with a
-warning: see [Upgrading](upgrading.md).
+Where `privyx proxy` listens and how many processes serve it. Put `host`,
+`port`, and `tls` under `server`. See [Upgrading](upgrading.md#config-keys)
+to migrate an older file.
 
 | Key | Default | Description |
 |---|---|---|
@@ -479,7 +478,7 @@ agents:
 
 ```bash
 privyx run claude:work                  # strict
-privyx run claude:work --preset debug   # strict, and debug for this launch
+privyx --preset debug run claude:work   # strict, and debug for this launch
 privyx --preset strict --preset debug proxy
 ```
 
@@ -619,10 +618,11 @@ the source order, path requirements, and `--settings` restrictions.
 
 The key is the selected provider's `api_key`. With none set, the transparent
 proxy relays the client's own key and the gateway sends none. Keys have no
-command-line flag, since a command line ends up in shell history and `ps`; set
-them in a file, or through `PRIVYX_API_KEY` or `PRIVYX_OPENAI_API_KEY`,
-`PRIVYX_ANTHROPIC_API_KEY`, and `PRIVYX_GOOGLE_API_KEY`, which set the key of the
-provider of that name.
+command-line flag, since a command line ends up in shell history and `ps`.
+Set `api_key` in the config or use `PRIVYX_API_KEY` for the provider selected
+at the top. The type-specific variables, such as `PRIVYX_OPENAI_API_KEY`, set
+the keys of named providers. Select `provider: openai` to use its key. An
+inline provider mapping uses its own key.
 
 ### `proxy`
 
@@ -786,9 +786,9 @@ What a detected value becomes. See [Masking](masking.md).
 
 | Key | Default | Description |
 |---|---|---|
-| `type` | `pseudonym` | `pseudonym`, `hash`, `encrypt`, `faker`, `fpe`, `partial`, `redact`, or a plugin operator. |
+| `type` | `pseudonym` | `pseudonym`, `encrypt`, `faker`, `fpe`, `partial`, `redact`, or a plugin operator. |
 | `text` | `[REDACTED]` | `redact`: replacement text. |
-| `id_length` | `16` (`12` for `hash`) | `pseudonym`, `hash`, `encrypt`: hex characters in the id of an anchored `pseudonym` or an `encrypt` token, or the digest kept by `hash`, 6 to 64; another value is an error. A counter is unaffected. A value written beside `hash` does not carry to a type picked in a later layer, nor one written for the other two to `hash`. See [Id length](masking.md#id-length). |
+| `id_length` | `16` | Hex characters in the id of an anchored `pseudonym` or an `encrypt` token. Accepts 6 to 64. A counter is unaffected. See [Id length](masking.md#id-length). |
 | `locale` | empty | `faker`, and `pseudonym` [labels](masking.md#labels): Faker locale such as `en_US`. Empty uses Faker's default. |
 | `seed` | unset | `faker`, `fpe`: makes the same value fake the same way across runs. Another seed gives `pseudonym` [labels](masking.md#labels) other values. |
 | `key` | empty | `encrypt`: 64 hex characters (`openssl rand -hex 32`). |

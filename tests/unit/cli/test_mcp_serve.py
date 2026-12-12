@@ -374,7 +374,7 @@ async def _prompt(name, config=None, engine=None):
 async def test_status_counts_sessions_and_audit_without_values(tmp_path):
     config = _sqlite(tmp_path)
     audit = tmp_path / "audit.log"
-    config.write_text(config.read_text() + f"audit:\n  path: {audit}\n")
+    config.write_text(config.read_text() + f"features:\n  audit:\n    path: {audit}\n")
     await Privyx(str(config)).masking.mask("ana@example.com and bob@example.com", session_id="s1")
     audit.write_text(
         "\n".join(
@@ -415,7 +415,7 @@ async def test_status_lists_only_the_latest_sessions(tmp_path):
 @pytest.mark.asyncio
 async def test_status_with_memory_vault_and_no_audit_trail(tmp_path):
     config = tmp_path / "config.yaml"
-    config.write_text(f"audit:\n  path: {tmp_path / 'missing.log'}\n")
+    config.write_text(f"features:\n  audit:\n    path: {tmp_path / 'missing.log'}\n")
     text = await _prompt("status", config)
     assert "Vault: memory, which each privyx process keeps to itself" in text
     assert "Audit trail: no events yet" in text
@@ -436,12 +436,12 @@ async def test_status_names_only_the_type_of_a_vault_error(tmp_path):
 @pytest.mark.asyncio
 async def test_audit_prompts_report_an_unreadable_or_disabled_trail(tmp_path):
     config = tmp_path / "config.yaml"
-    config.write_text(f"audit:\n  path: {tmp_path}\n")  # a directory
+    config.write_text(f"features:\n  audit:\n    path: {tmp_path}\n")  # a directory
     assert "Audit trail: cannot be read (Is a directory)" in await _prompt("status", config)
     assert await _prompt("audit-tail", config) == (
         "The Privyx audit trail cannot be read (Is a directory)."
     )
-    config.write_text("audit:\n  enabled: false\n")
+    config.write_text("features: {audit: false}\n")
     assert "Audit trail: off (features.audit.enabled is false)" in await _prompt("status", config)
     assert await _prompt("audit-tail", config) == (
         "The Privyx audit trail is off (features.audit.enabled is false)."
@@ -452,7 +452,7 @@ async def test_audit_prompts_report_an_unreadable_or_disabled_trail(tmp_path):
 async def test_audit_tail_shows_the_latest_records_and_skips_other_lines(tmp_path):
     audit = tmp_path / "audit.log"
     config = tmp_path / "config.yaml"
-    config.write_text(f"audit:\n  path: {audit}\n")
+    config.write_text(f"features:\n  audit:\n    path: {audit}\n")
     lines = [_record("session.restore", 1000.0 + i, transformations=i) for i in range(12)]
     lines += ["ana@example.com", '{"event": "no ts"}']
     lines.insert(11, _record("proxy.error", 1011.5, phase="upstream"))

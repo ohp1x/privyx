@@ -14,17 +14,14 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from pydantic import ValidationError
 
 from privyx import load_config
 from privyx.anchors import Anchor, HMACAnchor
-from privyx.app import read_config
-from privyx.app._build import build_anchor, build_operator, open_operator
+from privyx.app._build import build_anchor, open_operator
 from privyx.config.schema import Settings
 from privyx.core import ConfigError, Context, Detection, OperatorError, Session, Span
 from privyx.operators import Operator
 from privyx.operators._base import ID_LENGTH as ANCHOR_TOKEN_LENGTH
-from privyx.operators._hash import HashOperator
 from privyx.operators._pseudonym import PseudonymOperator
 from privyx.operators._redact import RedactOperator
 from privyx.operators._restore import restore
@@ -154,12 +151,6 @@ def test_anchor_is_built_when_a_secret_is_set() -> None:
     assert isinstance(build_anchor(settings), HMACAnchor)
 
 
-def test_unimplemented_anchor_type_fails_at_startup() -> None:
-    settings = Settings.from_dict({"anchor": {"type": "pasp", "secret": "s3cret"}})
-    with pytest.raises(ConfigError, match="pasp"):
-        build_anchor(settings)
-
-
 def test_unknown_anchor_type_fails_at_startup() -> None:
     settings = Settings.from_dict({"anchor": {"type": "nope", "secret": "s3cret"}})
     with pytest.raises(ConfigError, match="nope"):
@@ -199,89 +190,10 @@ def test_anchor_is_not_reachable_from_yaml() -> None:
         load_config(extra={"operator": {"type": "pseudonym", "anchor": "not-an-anchor"}})
 
 
-# --- hash operator ----------------------------------------------------------
-
-
-async def test_hash_operator_round_trips() -> None:
-    """Regression: deanonymize used the ``<PRIVYX_...>`` pattern and never matched."""
-    operator = HashOperator()
-    session = Session()
-    result = await operator.pseudonymize(TEXT, _detection(), session, Context())
-    assert "alice@example.com" not in result.text
-    restored = await operator.deanonymize(result.text, session, Context())
-    assert restored.text == TEXT
-
-
-async def test_hash_operator_leaves_unknown_tokens_alone() -> None:
-    """A syntactically valid token the session never issued is passed through."""
-    unknown = "<PRIVYX_EMAIL_deadbeef>"
-    result = await HashOperator().deanonymize(unknown, Session(), Context())
-    assert result.text == unknown
-    assert result.transformations == []
-
-
-async def test_hash_operator_honours_its_configured_length() -> None:
-    operator = build_operator(load_config(extra={"operator": {"type": "hash", "id_length": 8}}))
-    session = Session()
-    detection = Detection(spans=[Span(0, 7, "EMAIL", "a@b.com")])
-    result = await operator.pseudonymize("a@b.com", detection, session, Context())
-    token = FormatCodec.default().parse(result.text)
-    assert token is not None
-    assert len(token.identifier) == 8  # the digest was truncated to `id_length`
-    restored = await operator.deanonymize(result.text, session, Context())
-    assert restored.text == "a@b.com"
-
-
-@pytest.mark.parametrize("length", [-4, 0, 5, 65])
-def test_hash_length_outside_six_to_sixty_four_is_an_error(tmp_path: Path, length: int) -> None:
-    config = tmp_path / "privyx.yaml"
-    config.write_text(f"operator:\n  type: hash\n  id_length: {length}\n")
-    with pytest.raises(ConfigError, match="invalid setting 'operator.id_length'"):
-        load_config(config)
-    with pytest.raises(ValidationError):
-        HashOperator(id_length=length)
-
-
 def test_a_plugin_operator_keeps_a_length_of_its_own(tmp_path: Path) -> None:
     config = tmp_path / "privyx.yaml"
     config.write_text("operator:\n  type: short\n  length: 4\n")
     assert load_config(config).operator.model_dump()["length"] == 4
-
-
-@pytest.mark.parametrize("length", [6, 64])
-def test_hash_length_from_six_to_sixty_four_is_accepted(tmp_path: Path, length: int) -> None:
-    config = tmp_path / "privyx.yaml"
-    config.write_text(f"operator:\n  type: hash\n  id_length: {length}\n")
-    assert load_config(config).operator.model_dump()["id_length"] == length
-
-
-def test_the_old_hash_length_still_works_with_a_warning(tmp_path: Path) -> None:
-    config = tmp_path / "privyx.yaml"
-    config.write_text("operator:\n  type: hash\n  length: 8\n")
-    warnings: list[str] = []
-
-    loaded = read_config(config)
-    warnings = loaded.warnings
-    settings = loaded.settings
-
-    assert settings.operator.model_dump()["id_length"] == 8
-    assert "'operator.length' is deprecated; write 'operator.id_length' (removed in 0.4.0)" in (
-        warnings
-    )
-    assert any("'operator.type' 'hash' is deprecated" in w for w in warnings)
-
-
-def test_the_old_redact_token_still_works_with_a_warning(tmp_path: Path) -> None:
-    config = tmp_path / "privyx.yaml"
-    config.write_text("operator:\n  type: redact\n  token: '[GONE]'\n")
-    warnings: list[str] = []
-
-    loaded = read_config(config)
-    warnings = loaded.warnings
-    operator = build_operator(loaded.settings)
-
-    assert operator.fixed_text == "[GONE]"
-    assert "'operator.token' is deprecated; write 'operator.text' (removed in 0.4.0)" in warnings
 
 
 # --- id collisions ----------------------------------------------------------
@@ -309,21 +221,9 @@ class _PrefixAnchor(Anchor):
         return "PRIVYX_" + "A" * ANCHOR_TOKEN_LENGTH + tail
 
 
-async def _one_character_hash() -> Operator:
-    """A ``hash`` operator with one-character ids, below what config allows."""
-    operator = HashOperator()
-    operator._length = 1
-    return operator
-
-
-async def _prefix_anchored() -> Operator:
-    return await _anchored(_PrefixAnchor())
-
-
-@pytest.mark.parametrize("make", [_one_character_hash, _prefix_anchored], ids=["hash", "anchor"])
-async def test_colliding_ids_grow_instead_of_overwriting(make: Any) -> None:
-    """17 values cannot fit in 16 one-character ids: colliders must get longer ids."""
-    operator = await make()
+async def test_colliding_ids_grow_instead_of_overwriting() -> None:
+    """Values sharing an anchor prefix need different IDs."""
+    operator = await _anchored(_PrefixAnchor())
     text, detection = _emails(17)
     session = Session()
     masked = await operator.pseudonymize(text, detection, session, Context())
@@ -356,7 +256,7 @@ async def test_redaction_is_irreversible() -> None:
 # --- cost -------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("operator_class", [PseudonymOperator, HashOperator, RedactOperator])
+@pytest.mark.parametrize("operator_class", [PseudonymOperator, RedactOperator])
 async def test_many_spans_take_linear_time(operator_class: type[Operator]) -> None:
     # 4,000 spans in 8 MB.  Rebuilding the whole text once per span took ~2.4 s
     # per call here; joining the pieces once takes ~50 ms to mask.  Restoring
@@ -418,18 +318,9 @@ def test_restore_knows_the_id_of_a_token_issued_after_an_earlier_restore() -> No
     assert restore("247102A91C49C99E", session, codec).text == "alice@example.com"
 
 
-async def _hmac_anchored() -> Operator:
-    return await _anchored(HMACAnchor(secret="s3cret"))
-
-
-async def _hash() -> Operator:
-    return HashOperator()
-
-
-@pytest.mark.parametrize("make", [_hmac_anchored, _hash], ids=["anchor", "hash"])
-async def test_ids_written_on_their_own_round_trip(make: Any) -> None:
-    """An anchor's id and a hash's are long enough to stand alone."""
-    operator = await make()
+async def test_ids_written_on_their_own_round_trip() -> None:
+    """An anchored ID is long enough to stand alone."""
+    operator = await _anchored(HMACAnchor(secret="s3cret"))
     session = Session()
     masked = await operator.pseudonymize(TEXT, _detection(), session, Context())
     alone = re.sub(r"<PRIVYX_[A-Z_]+_([0-9A-Fa-f]+)>", r"\1", masked.text)

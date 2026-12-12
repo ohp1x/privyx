@@ -141,22 +141,24 @@ def test_scan_writes_the_current_keys_and_loads_without_a_warning(
     assert settings.detectors["regex"].terms
 
 
-def test_scan_adds_to_a_terms_file_of_an_earlier_version(runner: CliRunner, repo: Path) -> None:
+def test_scan_refuses_a_terms_file_with_the_removed_detector_key(
+    runner: CliRunner, repo: Path
+) -> None:
     terms = repo / "privyx.d" / "terms.yaml"
     terms.parent.mkdir()
     terms.write_text("detector:\n  terms:\n    PERSON: [john smith]\n", encoding="utf-8")
 
-    assert runner.invoke(cli, ["scan", "--yes"]).exit_code == 0
+    before = terms.read_bytes()
+    result = runner.invoke(cli, ["scan", "--yes"])
 
-    data = yaml.safe_load(terms.read_text(encoding="utf-8"))
-    assert list(data) == ["detector"]  # moved by `privyx config migrate`, not here
-    assert "john smith" in data["detector"]["terms"]["PERSON"]
-    assert "Ana Example" in data["detector"]["terms"]["PERSON"]
+    assert result.exit_code != 0
+    assert "write 'detectors.regex'" in result.output
+    assert terms.read_bytes() == before
 
 
 @pytest.mark.parametrize(
     "config",
-    ["detector: [{type: regex}]", "detectors:\n  regex: false\n  own: {type: regex}"],
+    ["detectors:\n  regex: {enabled: false}", "detectors:\n  regex: false\n  own: {type: regex}"],
 )
 def test_scan_says_when_the_config_leaves_the_terms_out(
     runner: CliRunner, repo: Path, config: str

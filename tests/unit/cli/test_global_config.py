@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -26,22 +27,15 @@ def test_global_config_reaches_nested_command(
     assert "TCK-" in result.output
 
 
-@pytest.mark.parametrize("subcommand_override", [False, True])
-def test_global_config_precedence(
-    subcommand_override: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    configs = [tmp_path / f"{name}.yaml" for name in ("env", "global", "command")]
+def test_global_config_precedence(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    configs = [tmp_path / f"{name}.yaml" for name in ("env", "global")]
     for config in configs:
         config.write_text("{}\n", encoding="utf-8")
     monkeypatch.setenv("PRIVYX_CONFIG", str(configs[0]))
-    args = ["-c", str(configs[1]), "config", "--path"]
-    if subcommand_override:
-        args += ["-c", str(configs[2])]
+    args = ["-c", str(configs[1]), "config", "path"]
     result = CliRunner().invoke(cli, args)
     assert result.exit_code == 0, result.output
-    assert result.stdout.strip() == str(configs[2 if subcommand_override else 1])
-    # After the command it is the name of earlier versions: read, with a warning.
-    assert ("`-c` after" in result.stderr) is subcommand_override
+    assert result.stdout.strip() == str(configs[1])
     assert os.environ["PRIVYX_CONFIG"] == str(configs[0])
     again = CliRunner().invoke(cli, ["config", "path"])
     assert again.output.strip() == str(configs[0])
@@ -83,7 +77,7 @@ def test_global_config_is_absolute_in_child_process(
         )
 
     monkeypatch.setattr("privyx.cli.main._adopt_earlier_files", spawn_child)
-    result = CliRunner().invoke(cli, ["-c", "config.yaml", "config", "--path"])
+    result = CliRunner().invoke(cli, ["-c", "config.yaml", "config", "path"])
     assert result.exit_code == 0, result.output
     assert seen == [str(config)]
 
@@ -109,14 +103,12 @@ def test_global_config_preserves_symlink_relative_includes(
     shared.mkdir()
     (shared / "config.yaml").write_text("include: extra.yaml\n", encoding="utf-8")
     (project / "config.yaml").symlink_to(shared / "config.yaml")
-    (project / "extra.yaml").write_text("port: 8123\n", encoding="utf-8")
+    (project / "extra.yaml").write_text("server: {port: 8123}\n", encoding="utf-8")
     if shared_include:
-        (shared / "extra.yaml").write_text("port: 8124\n", encoding="utf-8")
+        (shared / "extra.yaml").write_text("server: {port: 8124}\n", encoding="utf-8")
 
     runner = CliRunner()
-    subcommand = runner.invoke(cli, ["-c", "project/config.yaml", "config", "--show"])
-    global_option = runner.invoke(cli, ["-c", "project/config.yaml", "config", "--show"])
+    global_option = runner.invoke(cli, ["-c", "project/config.yaml", "config", "show"])
 
-    assert subcommand.exit_code == 0, subcommand.output
     assert global_option.exit_code == 0, global_option.output
-    assert global_option.output == subcommand.output
+    assert json.loads(global_option.stdout)["server"]["port"] == 8123

@@ -92,7 +92,7 @@ agents:
 ```bash
 privyx run claude:work                     # strict
 privyx run claude:work-backup              # strict, inherited
-privyx run claude:work --preset debug      # strict and debug, this launch only
+privyx --preset debug run claude:work      # strict and debug, this launch only
 ```
 
 `strict` answers paths outside [`proxy.routes`](proxy.md#routes)

@@ -58,12 +58,9 @@ Masking hides a value, not everything about it:
   email address was there.
 - **When two values are equal.** The same value gets the same token in every
   session, from the default [anchor](../guide/masking.md#anchors) or the
-  `hash` or `encrypt` operator; with `anchor.secret: ""`, within a session.
+  `encrypt` operator; with `anchor.secret: ""`, within a session.
 - **Everything that was not detected**, and the shape of the conversation
   around it.
-
-A short unkeyed `hash` token can be matched by anyone who guesses the value.
-Prefer `pseudonym` with an anchor secret when that matters.
 
 ## Security
 

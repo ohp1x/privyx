@@ -27,7 +27,6 @@ from privyx.operators import (
     EncryptOperator,
     FakerOperator,
     FPEOperator,
-    HashOperator,
     PartialOperator,
     PseudonymOperator,
     RedactOperator,
@@ -192,10 +191,6 @@ class TestPseudonymOperator(OperatorSuite):
 
 class TestRedactOperator(OperatorSuite):
     component = RedactOperator
-
-
-class TestHashOperator(OperatorSuite):
-    component = HashOperator
 
 
 @pytest.mark.skipif(importlib.util.find_spec("faker") is None, reason="faker is not installed")

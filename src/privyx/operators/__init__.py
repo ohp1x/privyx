@@ -13,7 +13,6 @@ if TYPE_CHECKING:
     from privyx.operators._encrypt import EncryptOperator
     from privyx.operators._faker import FakerOperator
     from privyx.operators._fpe import FPEOperator
-    from privyx.operators._hash import HashOperator
     from privyx.operators._partial import PartialOperator
     from privyx.operators._pseudonym import PseudonymOperator
     from privyx.operators._redact import RedactOperator
@@ -22,7 +21,6 @@ __all__ = [
     "EncryptOperator",
     "FPEOperator",
     "FakerOperator",
-    "HashOperator",
     "Operator",
     "PartialOperator",
     "PseudonymOperator",
@@ -34,7 +32,6 @@ __all__ = [
 _BUILTINS = {
     "pseudonym": "privyx.operators._pseudonym:PseudonymOperator",
     "redact": "privyx.operators._redact:RedactOperator",
-    "hash": "privyx.operators._hash:HashOperator",
     "faker": "privyx.operators._faker:FakerOperator",
     "encrypt": "privyx.operators._encrypt:EncryptOperator",
     "partial": "privyx.operators._partial:PartialOperator",

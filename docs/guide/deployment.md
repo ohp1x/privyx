@@ -216,7 +216,7 @@ EnvironmentFile=/etc/privyx/privyx.env
 Environment=PRIVYX_AUDIT_PATH=/var/lib/privyx/audit.log
 WorkingDirectory=/var/lib/privyx
 StateDirectory=privyx
-ExecStart=/opt/privyx/bin/privyx proxy -c /etc/privyx/privyx.yaml
+ExecStart=/opt/privyx/bin/privyx -c /etc/privyx/privyx.yaml proxy
 Restart=on-failure
 # Requests in flight get 5 s to finish after SIGTERM.
 TimeoutStopSec=15

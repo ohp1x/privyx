@@ -15,7 +15,7 @@ from privyx.cli.main import cli
 from privyx.core import ConfigError
 
 PRESETS = {
-    "verbose": {"log": {"level": "debug"}, "operator": {"type": "hash"}},
+    "verbose": {"log": {"level": "debug"}, "operator": {"type": "pseudonym"}},
     "quiet": {"log": {"level": "error"}, "operator": {"type": "redact"}},
     "strict": {"proxy": {"passthrough_unknown": False}},
 }
@@ -76,7 +76,7 @@ def test_presets_apply_left_to_right_between_the_environment_and_the_cli(
 
     assert (a.log.level, a.operator.type) == ("error", "redact")  # over the environment
     assert sources["operator.type"] == "presets.quiet"
-    assert (b.log.level, b.operator.type) == ("debug", "hash")
+    assert (b.log.level, b.operator.type) == ("debug", "pseudonym")
     assert own.log.level == "warning"  # the profile's own settings beat its presets
     assert chosen.log.level == "error"  # a preset chosen at launch beats them
     assert flag.log.level == "info"  # and a flag beats everything
@@ -239,28 +239,6 @@ def _options(command: Any, path: str = "privyx") -> list[tuple[str, set[str]]]:
     for name, sub in getattr(command, "commands", {}).items():
         found += _options(sub, f"{path} {name}")
     return found
-
-
-def test_config_and_presets_are_global_options(tmp_path: Path) -> None:
-    import click
-
-    names = {name for p in cli.params for name in getattr(p, "opts", [])}
-    assert {"-c", "--config", "--preset"} <= names
-    # What each command took before is hidden, and read with a warning.
-    detect = cli.get_command(click.Context(cli), "detect")
-    assert detect is not None
-    hidden = {p.name: p.hidden for p in detect.params if p.name in ("config", "preset")}
-    assert hidden == {"config": True, "preset": True}
-    config = _config(tmp_path, {"presets": {"redacting": {"operator": {"type": "redact"}}}})
-
-    result = CliRunner().invoke(
-        cli, ["detect", "-c", str(config), "--preset", "redacting", "mail ana@example.com"]
-    )
-
-    assert result.exit_code == 0, result.output
-    assert "EMAIL" in result.stdout
-    assert "`-c` after `cli detect` is deprecated; use `privyx -c FILE ...`" in result.stderr
-    assert "`--preset` after `cli detect` is deprecated" in result.stderr
 
 
 def test_a_preset_applies_to_any_command_and_ends_with_it(tmp_path: Path) -> None:

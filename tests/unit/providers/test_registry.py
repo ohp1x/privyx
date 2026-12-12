@@ -47,8 +47,8 @@ def _engine() -> PrivacyEngine:
 
 @pytest.mark.parametrize("ptype", ["generic", "openai", "anthropic"])
 async def test_the_gateway_client_follows_the_proxy_settings(ptype: str) -> None:
-    proxy = {"mode": "gateway", "timeout": 42, "connect_timeout": 3, "max_connections": 7}
-    settings = load_config(extra={"provider": {"type": ptype}, "proxy": proxy})
+    provider = {"type": ptype, "timeout": 42, "connect_timeout": 3, "max_connections": 7}
+    settings = load_config(extra={"provider": provider, "proxy": {"mode": "gateway"}})
     gateway = build_pipeline(settings, _engine(), build_provider(settings), AuditLogger())
     assert gateway.gateway
     client = gateway._client  # noqa: SLF001
@@ -165,31 +165,27 @@ def test_a_key_belongs_to_the_provider_it_is_written_for(
     assert key("xai") is None  # another host, of the same type
     router = {"type": "openai", "base_url": "https://router.example.com/v1"}
     assert key(router) is None  # a provider of its own, for another host
-    assert any("the key of provider 'openai' is not sent" in w for w in warnings)
+    assert warnings == []
     assert key({**router, "api_key": "own"}) == "own"
 
 
-@pytest.mark.parametrize("url", ["", "https://api.openai.com/v1"])
-def test_a_top_level_provider_of_a_type_still_sends_its_key_to_its_host(
-    url: str, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("kind", ["openai", "anthropic", "google"])
+@pytest.mark.parametrize("own", ["", "inline-example"])
+def test_an_inline_provider_uses_its_own_key(
+    kind: str, own: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """As in 0.2, until 0.4.0: ``PRIVYX_OPENAI_API_KEY`` first, where it may go."""
     monkeypatch.delenv("PRIVYX_API_KEY", raising=False)
-    monkeypatch.setenv("PRIVYX_OPENAI_API_KEY", "specific")
-    provider = {"type": "openai", "base_url": url}
+    monkeypatch.setenv(f"PRIVYX_{kind.upper()}_API_KEY", "named-example")
+    provider = {"type": kind, "api_key": own}
 
     loaded = read_config(extra={"provider": provider})
 
-    assert resolve_api_key(loaded.settings) == "specific"
+    assert resolve_api_key(loaded.settings) == (own or None)
+    assert loaded.warnings == []
     check_credential(loaded.settings)
-    assert (
-        "the top-level provider of type 'openai' sends the key of provider 'openai', which is "
-        "deprecated: write 'provider: openai' (removed in 0.4.0)"
-    ) in loaded.warnings
-    monkeypatch.setenv("PRIVYX_API_KEY", "common")
-    loaded = read_config(extra={"provider": provider})
-    assert resolve_api_key(loaded.settings) == "specific"  # before the common key, as in 0.2
-    assert any("in place of its own, which is deprecated" in w for w in loaded.warnings)
+    named = load_config(extra={"provider": kind})
+    assert resolve_api_key(named) == "named-example"
+    check_credential(named)
 
 
 def test_privyx_api_key_belongs_to_the_provider_selected_at_the_top(

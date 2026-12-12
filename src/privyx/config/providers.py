@@ -19,9 +19,6 @@ profile that selects another one does not take them.  A destination from
 elsewhere (a profile's ``upstream``, a common ``base_url`` while a profile
 selects another provider) moves the requests, never the credential: the
 provider refuses to start then (:func:`privyx.providers.check_credential`).
-Until 0.4.0, the key of the built-in provider ``openai``, ``anthropic``, or
-``google`` still goes first, as in 0.2, from a top-level provider of that
-type whose requests go to the same origin as that key, with a warning.
 
 What the top carries to a profile's provider fills what that provider leaves
 open.  A field the provider or the profile writes, in the same layer or a
@@ -37,7 +34,6 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from privyx.config._keys import leaves
-from privyx.config.defaults import DEFAULT_BASE_URLS
 from privyx.core import ConfigError
 
 #: The fields that say where requests go, and how: a destination from
@@ -51,14 +47,11 @@ _DESTINATION = (
     "max_connections",
 )
 
-#: The provider types that had a key setting of their own on the provider.
-_TYPE_KEYS = ("openai", "anthropic", "google")
-
 #: The layers whose profiles are built in: their provider is the lowest choice.
 _BUILT_IN = ("defaults", "plugin defaults", "run defaults")
 
 #: Operators that issue placeholder tokens, which ``token.*`` shapes.
-TOKEN_OPERATORS = frozenset({"pseudonym", "hash", "encrypt"})
+TOKEN_OPERATORS = frozenset({"pseudonym", "encrypt"})
 
 
 @dataclass
@@ -246,30 +239,6 @@ def resolve_provider(
     held = _held(definition)
     owners = _origins(cred_home.get(effective, {})) if held else ()
     warnings = []
-    kind = str(definition.get("type") or "")
-    typed = defs.get(kind, {}) if not effective and kind in _TYPE_KEYS else {}
-    # The key copied from providers.<type> goes only to the origin it was written with;
-    # the headers the provider in use sends are checked on their own, below.
-    kind_key = cred_home.get(kind, {}).get("api_key")
-    if typed.get("api_key") and kind_key and _reach(upstream or base, kind) == _reach(*kind_key):
-        # 0.2 sent provider.<type>_api_key (PRIVYX_<TYPE>_API_KEY) before
-        # provider.api_key: kept where that key may go, until 0.4.0.
-        if definition.get("api_key"):
-            sent = " in place of its own, which is deprecated: from 0.4.0 it sends its own"
-        else:
-            sent = f", which is deprecated: write 'provider: {kind}' (removed in 0.4.0)"
-        warnings.append(
-            f"the top-level provider of type {kind!r} sends the key of provider {kind!r}{sent}"
-        )
-        provider["api_key"] = typed["api_key"]
-        sources["provider.api_key"] = written[kind]["api_key"]
-        owners = tuple(dict.fromkeys((*owners, kind_key)))
-    elif not held and _held(typed):
-        warnings.append(
-            f"the key of provider {kind!r} is not sent: the provider in use is the top-level "
-            f"one of type {kind!r}; select the named one with 'provider: {kind}', or give the "
-            "top-level one a key of its own"
-        )
     for name, carried_fields in carried.items():
         if name == effective or not carried_fields:
             continue
@@ -326,11 +295,6 @@ def origin(url: str) -> str:
     default = {"http": 80, "https": 443}.get(parts.scheme.lower())
     shown = f"[{host}]" if ":" in host else host
     return f"{parts.scheme.lower()}://{shown}" + (f":{port}" if port and port != default else "")
-
-
-def _reach(base: str, kind: str) -> str:
-    """The origin a provider of type ``kind`` with ``base_url`` ``base`` sends to."""
-    return origin(base or DEFAULT_BASE_URLS.get(kind, DEFAULT_BASE_URLS["generic"]))
 
 
 def _origins(fields: Mapping[str, tuple[str, str]]) -> tuple[tuple[str, str], ...]:

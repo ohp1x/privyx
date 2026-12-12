@@ -186,8 +186,8 @@ def test_config_dump_and_preview_hide_custom_env_and_default_arg_credentials(
         )
     )
     monkeypatch.setenv("WORK_TOKEN", "private-ref-value")
-    for args in (["config", "--show"], ["run", "--dry-run", "work"]):
-        result = CliRunner().invoke(cli, [*args, "-c", str(config)])
+    for args in (["config", "show"], ["run", "--dry-run", "work"]):
+        result = CliRunner().invoke(cli, ["-c", str(config), *args])
         assert result.exit_code == 0, result.output
         for secret in ("private-custom-value", "private-ref-value", "private-arg-key"):
             assert secret not in result.output

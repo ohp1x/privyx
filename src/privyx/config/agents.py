@@ -3,11 +3,9 @@
 from __future__ import annotations
 
 from collections.abc import Collection, Mapping
-from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from privyx.config._migrate import without_options_of_another_type
 from privyx.config.schema import AgentConfig
 from privyx.core import ConfigError
 
@@ -25,7 +23,7 @@ def resolve_profiles(
     overriding its parent's even when it changes between env and env_from;
     ``budget`` and ``privyx`` merge deeply.
     """
-    from privyx.config._layers import _deep_merge, _record_sources
+    from privyx.config._layers import _deep_merge, _operator_options, _record_sources
 
     resolved: dict[str, Any] = {}
     origins: dict[str, str] = {}
@@ -66,9 +64,7 @@ def resolve_profiles(
                     operator = own.get("operator") if section == "privyx" else None
                     picked = operator.get("type") if isinstance(operator, dict) else None
                     if isinstance(picked, str):
-                        inherited = without_options_of_another_type(
-                            inherited, picked, partial(types.builtin, "operator")
-                        )
+                        inherited = _operator_options(inherited, picked)
                     effective[section] = _deep_merge(inherited, own, types)
             prefix = f"agents.{child_name}."
             inherited_origins = (

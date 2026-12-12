@@ -1,4 +1,4 @@
-"""`privyx install-hook` and `privyx hook`: no secret or placeholder reaches git."""
+"""`privyx hook`: no secret or placeholder reaches git."""
 
 from __future__ import annotations
 
@@ -46,11 +46,11 @@ def _stage(repo: Path, name: str, text: str) -> None:
 
 
 def test_install_hook_writes_both_hooks_and_is_idempotent(runner: CliRunner, repo: Path) -> None:
-    first = runner.invoke(cli, ["install-hook"])
+    first = runner.invoke(cli, ["hook", "install"])
     hooks = repo / ".git" / "hooks"
     scripts = [(hooks / name).read_bytes() for name in ("pre-commit", "commit-msg")]
 
-    again = runner.invoke(cli, ["install-hook"])
+    again = runner.invoke(cli, ["hook", "install"])
 
     assert first.exit_code == again.exit_code == 0
     assert [(hooks / name).read_bytes() for name in ("pre-commit", "commit-msg")] == scripts
@@ -63,7 +63,7 @@ def test_install_hook_leaves_a_hook_of_another_tool_alone(runner: CliRunner, rep
     other = repo / ".git" / "hooks" / "pre-commit"
     other.write_text("#!/bin/sh\nmake lint\n", encoding="utf-8")
 
-    result = runner.invoke(cli, ["install-hook"])
+    result = runner.invoke(cli, ["hook", "install"])
 
     assert result.exit_code == 1
     assert other.read_text(encoding="utf-8") == "#!/bin/sh\nmake lint\n"
@@ -74,7 +74,7 @@ def test_install_hook_leaves_a_hook_of_another_tool_alone(runner: CliRunner, rep
 def test_install_hook_follows_core_hooks_path(runner: CliRunner, repo: Path) -> None:
     _git(repo, "config", "core.hooksPath", ".githooks")
 
-    assert runner.invoke(cli, ["install-hook"]).exit_code == 0
+    assert runner.invoke(cli, ["hook", "install"]).exit_code == 0
     assert (repo / ".githooks" / "pre-commit").exists()
 
 
@@ -143,7 +143,7 @@ def test_commit_msg_passes_a_plain_message(runner: CliRunner, tmp_path: Path) ->
 
 
 def test_the_installed_hooks_guard_a_real_commit(runner: CliRunner, repo: Path) -> None:
-    assert runner.invoke(cli, ["install-hook"]).exit_code == 0
+    assert runner.invoke(cli, ["hook", "install"]).exit_code == 0
     env = {**os.environ, "PATH": f"{Path(sys.executable).parent}{os.pathsep}{os.environ['PATH']}"}
 
     _stage(repo, "ok.py", "print('hello')\n")
@@ -171,7 +171,7 @@ def test_commit_msg_checks_comment_lines_git_may_keep(runner: CliRunner, tmp_pat
 
 
 def test_a_real_commit_with_a_hash_line_is_blocked(runner: CliRunner, repo: Path) -> None:
-    assert runner.invoke(cli, ["install-hook"]).exit_code == 0
+    assert runner.invoke(cli, ["hook", "install"]).exit_code == 0
     env = {**os.environ, "PATH": f"{Path(sys.executable).parent}{os.pathsep}{os.environ['PATH']}"}
 
     blocked = _git(repo, "commit", "--allow-empty", "-q", "-m", "# <PRIVYX_EMAIL_1>", env=env)

@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Removed
+
+- **Config:** files must use the names introduced in 0.3. Run `privyx config migrate` with Privyx 0.3.5 before upgrading an older config
+- **Masking:** use `pseudonym` with `anchor.secret` for stable tokens in place of `hash`, and `hmac` in place of the reserved `pasp` anchor
+- **CLI:** use the commands introduced in 0.3 and place `--config` and `--preset` before the command
+
+### Security
+
+- **Provider:** an inline provider uses only its own credentials. Select a named provider to use the corresponding `PRIVYX_<TYPE>_API_KEY`
+
 ## [0.3.5] - 2026-12-10
 
 ### Security

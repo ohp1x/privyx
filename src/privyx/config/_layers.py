@@ -31,22 +31,22 @@ from privyx.config._env import ALIASES, env_config
 from privyx.config._files import _config_layers, _config_paths, key_line
 from privyx.config._interpolate import _DEFERRED, _interpolate, _settle
 from privyx.config._keys import env_name, leaves
-from privyx.config._migrate import (
-    OLD_OPERATOR_KEYS,
-    translate_layer,
-    translate_operators,
-    without_old_operator_keys,
-)
 from privyx.config._presets import (
     CHOSEN_PRESETS,
     _check_overrides,
     _check_presets,
     _preset_layers,
 )
-from privyx.config._unused import _UNUSED_WARNED, _raise_unknown, _unknown_keys, _unused
+from privyx.config._unused import (
+    _UNUSED_WARNED,
+    _raise_unknown,
+    _removed_types,
+    _unknown_keys,
+    _unused,
+)
 from privyx.config.agents import profile_type, resolve_profiles
 from privyx.config.defaults import DEFAULTS
-from privyx.config.providers import Resolved, resolve_provider, token_warnings
+from privyx.config.providers import TOKEN_OPERATORS, Resolved, resolve_provider, token_warnings
 from privyx.config.schema import NAMED, PLUGGABLE, AgentConfig, PluggableConfig, Settings
 from privyx.core import ConfigError
 
@@ -177,9 +177,52 @@ def _retyped(
     if below in (override["type"], default):
         return current
     fields = types.union(kind)
-    if kind == "operator" and types.builtin(kind, below) and types.builtin(kind, override["type"]):
-        fields |= OLD_OPERATOR_KEYS  # judged once the type in use is known
     return {key: value for key, value in current.items() if key in fields}
+
+
+def _operator_options(data: dict[str, Any], kind: str) -> dict[str, Any]:
+    """Keep type-specific options with the operator a layer wrote them for."""
+    operator = data.get("operator")
+    if not isinstance(operator, dict):
+        return data
+    own = operator.get("type")
+    if not isinstance(own, str) or own == kind:
+        return data
+    gone = {"text"}
+    if not {own, kind} <= TOKEN_OPERATORS:
+        gone.add("id_length")
+    if not gone & operator.keys():
+        return data
+    return {**data, "operator": {key: value for key, value in operator.items() if key not in gone}}
+
+
+def _expand_switches(data: dict[str, Any]) -> dict[str, Any]:
+    """Expand shorthand so switching a named entry preserves options from lower layers."""
+    result = dict(data)
+    for section in NAMED:
+        entries = data.get(section)
+        if isinstance(entries, dict):
+            result[section] = {
+                name: {"enabled": entry}
+                if isinstance(entry, bool)
+                else ({} if entry is None else entry)
+                for name, entry in entries.items()
+            }
+    presets = data.get("presets")
+    if isinstance(presets, dict):
+        result["presets"] = {
+            name: _expand_switches(patch) if isinstance(patch, dict) else patch
+            for name, patch in presets.items()
+        }
+    agents = data.get("agents")
+    if isinstance(agents, dict):
+        result["agents"] = {
+            name: {**profile, "privyx": _expand_switches(profile["privyx"])}
+            if isinstance(profile, dict) and isinstance(profile.get("privyx"), dict)
+            else profile
+            for name, profile in agents.items()
+        }
+    return result
 
 
 def _named(merged: dict[str, Any]) -> None:
@@ -202,7 +245,7 @@ class Loaded:
     settings: Settings
     #: Each setting's dotted path, with the layer that won.
     sources: dict[str, str]
-    #: Old keys, and settings that have no effect: names, never values.
+    #: Settings that have no effect: names, never values.
     warnings: list[str]
     #: The layers read, lowest first.
     layers: list[tuple[str, dict[str, Any]]]
@@ -282,31 +325,41 @@ def read_config(
     read = _read_layers(path, extra, base_extra, None, defaults_only, known)
     if setup is not None and (added := setup(read.merged)):
         read = _read_layers(path, extra, base_extra, added, defaults_only, known)
-    layers, deprecated = read.layers, read.deprecated
+    layers = read.layers
+    for source, data in layers:
+        _raise_unknown([f"{error} from {source}" for error in _removed_types(data, known)])
 
     merged = read.merged
     _named(merged)
     # A misspelled key would otherwise be dropped without a word, and the
     # setting it meant to change (a detector's terms, say) silently not apply.
-    # The old operator keys wait for the type in use, which a profile may pick.
-    is_builtin = partial(known.builtin, "operator")
-    checked = without_old_operator_keys(merged)
-    _raise_unknown(_unknown_keys(Settings, checked, known))
-    _check_presets(checked, presets, known)
+    written = {key: value for key, value in merged.items() if key != "upstream_url"}
+    _raise_unknown(_unknown_keys(Settings, written, known))
+    _check_presets(merged, presets, known)
 
     profiles, inherited = _apply_profile(merged, layers, read.origins, agent, presets, known)
-    layers[:] = translate_operators(layers, is_builtin, deprecated)
+    kind = PLUGGABLE["operator"].model_fields["type"].default
+    for _, data in reversed(layers):
+        operator = data.get("operator")
+        if isinstance(operator, dict) and isinstance(operator.get("type"), str):
+            kind = operator["type"]
+            break
+    for source, data in layers:
+        if source.startswith(("presets.", "agents.")):
+            prefix = f"{source}."
+            _raise_unknown(_removed_types(data, known, prefix))
+            _raise_unknown(
+                _unknown_keys(
+                    PLUGGABLE["operator"], data.get("operator"), known, f"{prefix}operator.", kind
+                )
+            )
+    layers[:] = [(source, _operator_options(data, kind)) for source, data in layers]
     merged, origins, resolved = _effective(layers, profiles, inherited, agent, known)
     _raise_unknown(_unknown_keys(Settings, {"operator": merged.get("operator")}, known))
     refused, unused = _unused(layers, merged, origins, known)
     if refused:
         raise ConfigError("; ".join(refused))
-    warnings = (
-        list(dict.fromkeys(deprecated))
-        + resolved.warnings
-        + token_warnings(merged, origins)
-        + unused
-    )
+    warnings = resolved.warnings + token_warnings(merged, origins) + unused
     settings = _validated(_with_secrets(merged, agent, secrets), known, partial(_given, origins))
     settings._homes = resolved.homes
     settings._provider_name = resolved.name
@@ -315,12 +368,11 @@ def read_config(
 
 @dataclass
 class _Read:
-    """The config's layers, lowest first, each with its old keys written the new way."""
+    """The config's layers, lowest first, with switch shorthand expanded."""
 
     layers: list[tuple[str, dict[str, Any]]] = field(default_factory=list)
     merged: dict[str, Any] = field(default_factory=dict)
     origins: dict[str, str] = field(default_factory=dict)
-    deprecated: list[str] = field(default_factory=list)
 
 
 def _read_layers(
@@ -335,10 +387,7 @@ def _read_layers(
     read = _Read()
 
     def apply(data: dict[str, Any], source: str) -> None:
-        below = read.merged.get("detectors")
-        data = translate_layer(
-            data, below if isinstance(below, dict) else {}, source, read.deprecated
-        )
+        data = _expand_switches(data)
         read.layers.append((source, data))
         _record_sources(data, source, read.origins, base=read.merged)
         read.merged = _deep_merge(read.merged, data, known)
@@ -358,6 +407,8 @@ def _read_layers(
         )
     for config_file in config_files:
         for file, data in _config_layers(config_file, warn=warn):
+            if "upstream_url" in data:
+                raise ConfigError("unknown setting 'upstream_url'; write 'provider.base_url'")
             apply(_interpolate(data, file), str(file.resolve()))
 
     if not defaults_only:
@@ -385,7 +436,7 @@ def _apply_profile(
         return profiles, {}
     _apply_colon_inheritance(profiles)
     profiles, inherited = resolve_profiles(profiles, origins, known)
-    _check_overrides(without_old_operator_keys({"agents": profiles})["agents"], known)
+    _check_overrides(profiles, known)
     _check_types(profiles, known, partial(_given, {**origins, **inherited}))
     if agent in profiles:
         profiles[agent] = _settle(profiles[agent], expand=True)
@@ -553,6 +604,10 @@ def _check_types(
         own = list(registry.get(kind).Options.model_fields)
         for key in options:
             if key not in own:
+                if key == "adapter":
+                    hint = " (write 'type', or omit it for automatic selection)"
+                    unknown.append(f"{f'agents.{name}.{key}'!r}{hint} for agent type {kind!r}")
+                    continue
                 match = difflib.get_close_matches(key, [*AgentConfig.model_fields, *own], n=1)
                 hint = f" (did you mean {match[0]!r}?)" if match else ""
                 unknown.append(f"{f'agents.{name}.{key}'!r}{hint} for agent type {kind!r}")

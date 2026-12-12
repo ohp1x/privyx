@@ -7,11 +7,8 @@ from typing import Any
 
 import click
 
-from privyx.cli._options import config_options
-
 
 @click.command()
-@config_options
 @click.option("--host", default=None, help="Bind address")
 @click.option("--port", default=None, type=int, help="Bind port")
 @click.option(

@@ -8,7 +8,7 @@ from typing import Any
 
 import click
 
-from privyx.cli._options import config_options, fail, json_option
+from privyx.cli._options import fail, json_option
 
 
 @click.group()
@@ -21,7 +21,6 @@ def features() -> None:
 
 @features.command("list")
 @click.option("--events", is_flag=True, help="Also show the events each one listens to.")
-@config_options
 @json_option
 def list_features(events: bool, as_json: bool) -> None:
     """List each feature, and whether the config switches it on."""

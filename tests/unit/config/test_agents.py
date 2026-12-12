@@ -94,8 +94,7 @@ def test_profile_wins_within_layer_but_later_common_settings_win(
     config.write_text(
         yaml.safe_dump(
             {
-                "provider": {"type": "generic"},
-                "upstream_url": "https://common.example",
+                "provider": {"type": "generic", "base_url": "https://common.example"},
                 "agents": {"claude": {"provider": "openai", "upstream": "https://agent.example"}},
             }
         )
@@ -391,7 +390,7 @@ def test_profile_privyx_settings_sit_between_the_environment_and_the_cli(
                 "agents": {
                     "claude:strict": {
                         "privyx": {
-                            "operator": {"type": "hash"},
+                            "operator": {"type": "pseudonym"},
                             "policy": {"type": "strict"},
                             "session": {"strategy": "conversation"},
                         },
@@ -416,7 +415,7 @@ def test_profile_privyx_settings_sit_between_the_environment_and_the_cli(
     flag = load_config(config, agent="claude:strict", extra={"operator": {"type": "redact"}})
     plain = load_config(config, agent="claude")
 
-    assert (strict.operator.type, strict.policy.type) == ("hash", "strict")
+    assert (strict.operator.type, strict.policy.type) == ("pseudonym", "strict")
     assert strict.session.strategy == "conversation"  # over the environment
     assert sources["operator.type"] == "agents.claude:strict.privyx"
     # Maps merge with the parent's, as in `extends`.
@@ -431,7 +430,7 @@ def test_profile_privyx_settings_sit_between_the_environment_and_the_cli(
     ("override", "message"),
     [
         ({"detectorz": {}}, "'agents.x.privyx.detectorz' (did you mean 'detectors'?)"),
-        ({"operator": {"type": "hash", "lenght": 4}}, "'agents.x.privyx.operator.lenght'"),
+        ({"operator": {"type": "pseudonym", "lenght": 4}}, "'agents.x.privyx.operator.lenght'"),
         ({"agents": {}}, "'agents.x.privyx.agents'"),
     ],
 )

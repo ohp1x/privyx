@@ -9,7 +9,6 @@ from pathlib import Path
 
 import pytest
 
-from privyx.app import read_config
 from privyx.core import Session, SessionNotFoundError, VaultError
 from privyx.detectors import RegexDetector
 from privyx.detectors._pattern import DEFAULT_PATTERNS
@@ -398,22 +397,6 @@ def test_operator_id_length_outside_6_to_64_is_rejected(length: int) -> None:
             operator(id_length=length, key="ab" * 32) if operator is EncryptOperator else operator(
                 id_length=length
             )
-
-
-def test_the_old_token_id_length_moves_to_the_operator_with_a_warning(tmp_path: Path) -> None:
-
-    config = tmp_path / "privyx.yaml"
-    config.write_text("token:\n  id_length: 8\n")
-    warnings: list[str] = []
-
-    loaded = read_config(config)
-    warnings = loaded.warnings
-    settings = loaded.settings
-
-    assert settings.operator.model_dump()["id_length"] == 8
-    assert "'token.id_length' is deprecated; write 'operator.id_length' (removed in 0.4.0)" in (
-        warnings
-    )
 
 
 async def test_dlp_check_comes_from_proxy_config() -> None:

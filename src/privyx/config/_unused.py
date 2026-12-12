@@ -8,7 +8,17 @@ from typing import TYPE_CHECKING, Any, get_args, get_origin
 
 from pydantic import BaseModel
 
-from privyx.config.schema import NAMED, PLUGGABLE, AgentConfig, PluggableConfig, Settings
+from privyx.config.schema import (
+    NAMED,
+    PLUGGABLE,
+    AgentConfig,
+    OperatorConfig,
+    PluggableConfig,
+    ProviderConfig,
+    ProxyConfig,
+    Settings,
+    TokenConfig,
+)
 from privyx.core import ConfigError
 
 if TYPE_CHECKING:
@@ -21,6 +31,55 @@ _UNUSED_WARNED: set[str] = set()
 
 #: The detector settings that name what to mask, each a set of entities.
 _MASKING = ("terms", "patterns", "enable")
+
+# Error messages for settings removed from the file format.
+_REPLACEMENTS: dict[type[BaseModel], dict[str, str]] = {
+    Settings: {
+        "host": "server.host",
+        "port": "server.port",
+        "tls": "server.tls",
+        "log_level": "log.level",
+        "logging": "log.format",
+        "log_file": "log.file",
+        "detector": "detectors.regex",
+        "audit": "features.audit or proxy.tap and proxy.tap_dir",
+        "tracing": "features.tracing",
+        "upstream_url": "provider.base_url",
+    },
+    ProxyConfig: {
+        "directive": "features.directive",
+        "cache_control": "features.cache_control",
+        **{
+            key: f"provider.{key}"
+            for key in (
+                "forward_client_auth",
+                "path_mapping",
+                "timeout",
+                "connect_timeout",
+                "max_connections",
+            )
+        },
+    },
+    ProviderConfig: {
+        f"{name}_api_key": f"providers.{name}.api_key" for name in ("openai", "anthropic", "google")
+    },
+    TokenConfig: {"id_length": "operator.id_length"},
+    OperatorConfig: {"length": "operator.id_length", "token": "operator.text"},
+}
+
+_TYPE_REPLACEMENTS = {
+    ("detector", "yaml"): "'regex' with 'builtins: false'",
+    ("operator", "hash"): "'pseudonym' with 'anchor.secret'",
+    ("anchor", "pasp"): "'hmac'",
+}
+
+_AUDIT_REPLACEMENTS = {
+    "enabled": "features.audit.enabled",
+    "path": "features.audit.path",
+    "prices": "features.audit.prices",
+    "tap": "proxy.tap",
+    "tap_dir": "proxy.tap_dir",
+}
 
 
 def _unused(
@@ -133,6 +192,39 @@ def _raise_unknown(unknown: list[str]) -> None:
         raise ConfigError(f"unknown setting{plural} {', '.join(unknown)}")
 
 
+def _removed_types(data: Any, types: _Types, path: str = "") -> list[str]:
+    """Check explicit type names before another layer can replace them."""
+    if not isinstance(data, dict):
+        return []
+
+    def check(kind: str, entry: Any, key: str) -> list[str]:
+        name = entry.get("type") if isinstance(entry, dict) else None
+        replacement = _TYPE_REPLACEMENTS.get((kind, name)) if isinstance(name, str) else None
+        registry = types.registry(kind)
+        if replacement and (registry is None or name not in registry):
+            return [f"{path + key + '.type'!r} value {name!r} (use {replacement})"]
+        return []
+
+    unknown = check("operator", data.get("operator"), "operator")
+    unknown += check("anchor", data.get("anchor"), "anchor")
+    detectors = data.get("detectors")
+    if isinstance(detectors, dict):
+        for name, entry in detectors.items():
+            unknown += check("detector", entry, f"detectors.{name}")
+    presets = data.get("presets")
+    if isinstance(presets, dict):
+        for name, patch in presets.items():
+            unknown += _removed_types(patch, types, f"{path}presets.{name}.")
+    agents = data.get("agents")
+    if isinstance(agents, dict):
+        for name, profile in agents.items():
+            if isinstance(profile, dict):
+                unknown += _removed_types(
+                    profile.get("privyx"), types, f"{path}agents.{name}.privyx."
+                )
+    return unknown
+
+
 def _unknown_keys(
     model: type[BaseModel], data: Any, types: _Types, path: str = "", default: str = ""
 ) -> list[str]:
@@ -161,9 +253,19 @@ def _unknown_keys(
         name = str(key)
         if model is AgentConfig and name not in known:
             continue  # an option of the profile's type, checked once profiles are resolved
-        if name not in known:
+        if name not in known or (model is Settings and name == "upstream_url"):
+            if model is Settings and name == "audit" and isinstance(value, dict) and value:
+                for field in value:
+                    target = _AUDIT_REPLACEMENTS.get(field)
+                    hint = f" (write {target!r})" if target else ""
+                    unknown.append(f"{f'{path}audit.{field}'!r}{hint}")
+                continue
+            replacement = _REPLACEMENTS.get(model, {}).get(name)
             match = difflib.get_close_matches(name, list(known), n=1)
-            hint = f" (did you mean {match[0]!r}?)" if match else ""
+            if replacement:
+                hint = f" (write {replacement!r})"
+            else:
+                hint = f" (did you mean {match[0]!r}?)" if match else ""
             unknown.append(f"{path + name!r}{hint}")
             continue
         section_model = _section(fields[name].annotation) if name in fields else None

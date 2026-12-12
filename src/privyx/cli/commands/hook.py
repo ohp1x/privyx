@@ -8,8 +8,6 @@ from typing import TYPE_CHECKING
 
 import click
 
-from privyx.cli._options import deprecated
-
 if TYPE_CHECKING:
     from privyx.app import Privyx
 
@@ -39,14 +37,6 @@ def install() -> None:
         click.echo(f"Error: {path} exists; add this line to it: {line}", err=True)
     if installed.refused:
         sys.exit(1)
-
-
-@click.command("install-hook", hidden=True)
-@click.pass_context
-def install_hook(ctx: click.Context) -> None:
-    """Install the git hooks (use `privyx hook install`)."""
-    deprecated("`privyx install-hook`", "`privyx hook install`")
-    ctx.invoke(install)
 
 
 @hook.command("pre-commit")

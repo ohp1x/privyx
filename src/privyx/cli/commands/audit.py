@@ -19,7 +19,7 @@ from typing import Any, TextIO
 
 import click
 
-from privyx.cli._options import config_options, json_option
+from privyx.cli._options import json_option
 from privyx.cli.commands.session import _duration, _ts
 
 _FILE = click.argument("file", required=False, type=click.Path(dir_okay=False, path_type=Path))
@@ -35,7 +35,6 @@ def audit() -> None:
 
 @audit.command("stats")
 @_FILE
-@config_options
 @click.option(
     "--since", callback=_duration, help="Only count events from the last 30m, 12h, 7d, 2w."
 )
@@ -106,7 +105,6 @@ def stats(file: Path | None, since: int | None, as_json: bool) -> None:
 
 @audit.command("tail")
 @_FILE
-@config_options
 @click.option("-n", "--lines", default=10, show_default=True, help="Recent events to show first.")
 @click.option(
     "--follow/--no-follow",
@@ -146,7 +144,6 @@ def tail(file: Path | None, lines: int, follow: bool) -> None:
 
 @audit.command("find")
 @_FILE
-@config_options
 @click.option(
     "--conversation",
     required=True,
@@ -183,7 +180,6 @@ def find(file: Path | None, conversation: TextIO) -> None:
 
 @audit.command("watch")
 @click.argument("session_id", required=False)
-@config_options
 @click.option("-n", "--lines", default=10, show_default=True, help="Recent records to show first.")
 @click.option(
     "--follow/--no-follow",

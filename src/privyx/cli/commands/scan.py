@@ -66,8 +66,8 @@ def scan(path: Path, yes: bool, dry_run: bool) -> None:
         click.echo(f"Add {TERMS_FILE} to the include list of {found.config_file} to use it.")
     elif added.terms_unused:
         click.echo(
-            f"{found.config_file} leaves out the terms it includes (a detector list, or "
-            f"detectors.regex turned off); move the terms of {TERMS_FILE} to a detector "
+            f"{found.config_file} leaves out the terms it includes (detectors.regex "
+            f"turned off); move the terms of {TERMS_FILE} to a detector "
             "that is on.",
             err=True,
         )

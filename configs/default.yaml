@@ -97,7 +97,9 @@
 # anthropic, google (each of its type), xai (openai, https://api.x.ai/v1), and
 # ollama (generic, http://127.0.0.1:11434).  PRIVYX_OPENAI_API_KEY,
 # PRIVYX_ANTHROPIC_API_KEY, and PRIVYX_GOOGLE_API_KEY are the keys of the
-# built-in provider of that name.  Example:
+# built-in providers of those names.  Select one with `provider: openai`,
+# for example.  An inline provider uses its own `api_key` or PRIVYX_API_KEY.
+# Example named provider:
 # {work: {type: anthropic, base_url: https://router.example.com, api_key: "${WORK_TOKEN}"}}
 # providers:
 

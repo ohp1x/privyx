@@ -30,7 +30,7 @@ from typing import TYPE_CHECKING, Any
 import click
 from click.core import ParameterSource
 
-from privyx.cli._options import config_options, json_option
+from privyx.cli._options import json_option, reject_global_options
 
 if TYPE_CHECKING:
     from privyx.agents import LaunchPlan
@@ -41,12 +41,10 @@ if TYPE_CHECKING:
 @click.command(
     context_settings={"ignore_unknown_options": True, "allow_extra_args": True},
 )
+@reject_global_options
 @click.argument("target", required=False)
 @click.argument("args", nargs=-1, type=click.UNPROCESSED)
-@config_options
-@click.option(
-    "--provider", "-p", default=None, help="Use this named provider (see `providers`)"
-)
+@click.option("--provider", "-p", default=None, help="Use this named provider (see `providers`)")
 @click.option("--upstream", "-u", default=None, help="Override the upstream URL")
 @click.option(
     "--port",

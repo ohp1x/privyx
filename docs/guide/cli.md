@@ -27,9 +27,8 @@ configuration ignores `-c`.
 
 `-c` sets `PRIVYX_CONFIG` to an absolute path for the duration of the
 command. Child processes inherit it, including agents launched by `run`;
-their own Privyx commands use that file. Options after the agent name
-belong to the agent: `privyx -c config.yaml run codex -c ...` passes the second
-`-c` to Codex.
+their own Privyx commands use that file. Put agent options such as Codex
+`-c` after `--`: `privyx -c config.yaml run codex -- -c model=example`.
 
 `--preset` applies to the config the command reads:
 
@@ -43,10 +42,7 @@ Unlike `-c`, a preset is not passed to child processes: an agent
 launched by `run`, and any Privyx command it calls, such as an MCP server or
 a hook, does not inherit it.
 
-The commands are listed below in the order `privyx --help` gives them. A
-command or option from an earlier version still runs, with a warning that
-names its replacement, until 0.4.0; [Upgrading](upgrading.md) lists each old
-name next to the new one.
+[Upgrading](upgrading.md#cli-commands) lists the replacements for CLI names removed in 0.4.0.
 
 ## `privyx run`
 
@@ -625,7 +621,6 @@ privyx config edit [--project]
 privyx config path
 privyx config schema
 privyx config validate [FILE]
-privyx config migrate [FILE] [--write]
 privyx config routes
 privyx config trust
 privyx config lint
@@ -715,29 +710,8 @@ cannot be loaded.
 
 ### `privyx config validate`
 
-Check the configuration, or `FILE` alone, and print its warnings, such as an
-old key that still works. Prints `valid` when it loads; an error exits with
-status 1.
-
-### `privyx config migrate`
-
-Print `FILE`, or each config file in use, with the keys renamed in 0.3.0. A
-file with nothing to rename is printed as it is, comments included. The old
-keys keep working, with a warning, until 0.4.0.
-
-```console
-$ privyx config migrate old.yaml
-server:
-  port: 9
-Comments are not kept; --write rewrites the file, with a backup.
-```
-
-`--write` rewrites the file instead, keeping the original as `FILE.bak`;
-comments are lost. The old operator keys are read by the type of the whole
-config chain. A value that cannot be moved without changing what it means,
-because a profile, a preset, another file, or the environment picks an operator
-type that would read it differently, is left as written and named on stderr. See
-[Upgrading](upgrading.md).
+Check the configuration, or `FILE` alone, and print its warnings. Prints
+`valid` when it loads; an error exits with status 1.
 
 ### `privyx config routes`
 
