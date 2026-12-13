@@ -659,6 +659,9 @@ Print a setting's value, the layer it comes from, its default, and the
 environment variable that sets it, with the older names of that variable. `--json`
 writes the same fields as a JSON object.
 
+For a group, `source` lists the layers that supplied its effective values, in
+alphabetical order when there are several.
+
 ```console
 $ privyx config explain server.port
 server.port = 8000
