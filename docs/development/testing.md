@@ -92,6 +92,31 @@ preinstalled model and stops before starting Presidio if it is missing.
 The regular test suite checks the scorer without running Presidio for this
 evaluation. Structured detection retains its own quality floors.
 
+### Measure masking through the proxy
+
+Use `--masking` to add an offline Chat Completions round trip for each case.
+The mock upstream captures the outgoing user message and echoes it as a reply.
+Pass entity types after `--masking` to use the strict policy for those types.
+With no types listed, the default policy selects all detections.
+
+```bash
+uv run --offline --no-sync python scripts/evaluate_name_address.py --masking
+uv run --offline --no-sync python scripts/evaluate_name_address.py --presidio --masking PERSON
+```
+
+Each run adds masking rows by language and entity. Before- and after-policy
+scores use the same exact-span rules as the detector report. A detector miss
+has no overlapping candidate of the labeled type. A policy exclusion had
+an overlapping candidate before selection and has none afterward. For
+Presidio, use its detector type `LOCATION` when selecting address candidates
+in the policy.
+
+Visibility counts labeled occurrences in the captured message. A value is
+fully visible when all its original characters are sent literally and partly
+visible when only some are sent. Exact restoration is measured per reply,
+including negative controls, so each entity row repeats its language's reply
+failures. Counts are accompanied by unique case IDs.
+
 ### Reference run
 
 With Privyx 0.4.2, Python 3.12.16, Presidio Analyzer 2.2.366, spaCy 3.8.18, and
