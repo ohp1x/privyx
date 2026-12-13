@@ -438,7 +438,7 @@ def _check_streaming(settings: Settings, app: Privyx) -> tuple[bool, str]:
 
 def _check_routes(settings: Settings, app: Privyx) -> tuple[bool, str]:
     """Describe effective masking coverage and expose unmasked forwarding."""
-    from privyx.app._serve import masked_routes
+    from privyx.app._serve import masked_routes, route_strip_prefix
     from privyx.config.schema import ProxyConfig
     from privyx.dialects import Dialect
 
@@ -454,10 +454,13 @@ def _check_routes(settings: Settings, app: Privyx) -> tuple[bool, str]:
     ]
     if invalid:
         return False, "invalid path or unsupported schema in proxy.routes: " + ", ".join(invalid)
-    if not proxy.routes:
-        return False, "no masking routes configured"
 
-    routes = masked_routes(app, settings)
+    prefix_note = ""
+    if prefix := route_strip_prefix(settings):
+        prefix_note = (
+            f"Requests outside prefix {prefix!r} return 404 before route matching. "
+            "Routes and the action for unlisted paths apply only within the prefix. "
+        )
     if proxy.mode == "gateway":
         disposition = "unlisted paths return 404; auxiliary routes are not served"
     elif proxy.passthrough_unknown:
@@ -467,12 +470,19 @@ def _check_routes(settings: Settings, app: Privyx) -> tuple[bool, str]:
         )
     else:
         disposition = "unlisted paths are blocked (403)"
+    if not proxy.routes:
+        message = "no masking routes configured"
+        if prefix_note:
+            message += f". {prefix_note}{disposition}"
+        return False, message
+
+    routes = masked_routes(app, settings)
     if not routes:
         return False, "no masking routes served in " + proxy.mode + " mode"
     missing = sorted(ProxyConfig().routes.keys() - routes.keys())
     coverage = ", ".join(f"{p} ({s})" for p, s in sorted(routes.items())) or "none"
     return True, (
-        f"{proxy.mode}: {len(routes)} masking route(s): {coverage}; {disposition}; "
+        f"{proxy.mode}: {prefix_note}{len(routes)} masking route(s): {coverage}; {disposition}; "
         f"default paths outside coverage: {', '.join(missing) or 'none'}"
     )
 

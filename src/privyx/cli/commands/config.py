@@ -353,12 +353,15 @@ def _count(n: int, noun: str) -> str:
 def routes(as_json: bool) -> None:
     """Show which request paths are masked, and with which wire schema."""
     from privyx.app import Privyx
+    from privyx.app._serve import route_strip_prefix
     from privyx.core import PrivyxError
     from privyx.security import redact
 
     try:
         with report_diagnostics() if as_json else nullcontext():
-            found = Privyx().config.routes()
+            app = Privyx()
+            found = app.config.routes()
+            prefix = route_strip_prefix(app.settings)
     except PrivyxError as exc:
         fail(exc)
     if as_json:
@@ -367,10 +370,18 @@ def routes(as_json: bool) -> None:
             "routes": [{"path": path, "dialect": kind} for path, kind in found.routes.items()],
             "other": found.other_action,
         }
+        if prefix:
+            report["strip_prefix"] = prefix
         click.echo(json.dumps(report, indent=2))
         return
     click.echo(f"Mode: {found.mode}  Upstream: {redact(found.upstream, 'url')}")
     click.echo("")
+    if prefix:
+        click.echo(
+            f"Requests outside prefix {prefix!r} return 404 before route matching. "
+            "Routes and the action for other paths apply only within the prefix."
+        )
+        click.echo("")
     width = max(len("PATH"), *(len(p) for p in found.routes)) if found.routes else len("PATH")
     click.echo(f"{'PATH':<{width}}  SCHEMA")
     for route, kind in found.routes.items():

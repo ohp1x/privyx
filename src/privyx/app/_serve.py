@@ -250,6 +250,14 @@ def dialect_types(app: Privyx, routes: Mapping[str, str]) -> dict[str, type[Dial
     return {name: registry.get(name) for name in dict.fromkeys(routes.values())}
 
 
+def route_strip_prefix(settings: Settings) -> str:
+    """The prefix restriction that applies before transparent route matching, if any."""
+    mapping = settings.provider.path_mapping
+    if settings.proxy.mode == "transparent" and mapping.mode == "prefix":
+        return mapping.strip_prefix
+    return ""
+
+
 def _tls(settings: Settings) -> dict[str, Any]:
     """uvicorn's TLS settings: none unless ``server.tls`` names a certificate."""
     tls = settings.server.tls

@@ -663,8 +663,9 @@ client  → http://localhost:8000/v1/chat/completions
 Privyx  → https://router.example.com/api/v1/chat/completions  (masked)
 ```
 
-- Masking still picks its [route](proxy.md#routes) from the request path, before
-  the prefix is removed.
+- With a nonempty `strip_prefix`, Privyx checks the prefix before matching a
+  [route](proxy.md#routes) or applying `passthrough_unknown`. It matches routes
+  against the original request path.
 - `strip_prefix` is removed only at a segment boundary: `/v1` takes
   `/v1/models`, not `/v10/models`. Empty removes nothing.
 - A request outside `strip_prefix`, or one with a `.` or `..` segment, a
