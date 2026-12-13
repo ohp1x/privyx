@@ -23,6 +23,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
+from privyx.app._services._plugins import _component_names
 from privyx.policies import select
 
 if TYPE_CHECKING:
@@ -103,25 +104,27 @@ def _doctor(settings: Settings, app: Privyx) -> list[Checked]:
 
 
 def _check_plugins(settings: Settings, app: Privyx) -> tuple[bool, str]:
-    """Configured plugins load, and report what each kind gained.
+    """Load configured plugins and report the app's registered non-built-in components.
 
     Runs first so the detector/vault/provider checks below resolve plugin types.
     """
     from privyx.app._plugins import load_plugins
 
     plugins = settings.plugins
-    if not plugins.enabled or not (plugins.paths or plugins.modules):
+    configured = plugins.enabled and bool(plugins.paths or plugins.modules)
+    if configured:
+        load_plugins(settings, app)  # raises ConfigError on a bad path/module/collision
+
+    families: dict[str, list[str]] = {}
+    for kind, name in _component_names(app):
+        families.setdefault(kind, []).append(name)
+    if not families:
+        if configured:
+            return (True, f"paths {plugins.paths} loaded no components")
         return (True, "no plugin paths configured")
 
-    load_plugins(settings, app)  # raises ConfigError on a bad path/module/collision
-    families = {
-        kind: [name for name in registry.names() if not registry.is_builtin(name)]
-        for kind, registry in sorted(app._registries.items())
-    }
     total = sum(len(names) for names in families.values())
-    if not total:
-        return (True, f"paths {settings.plugins.paths} loaded no components")
-    summary = ", ".join(f"{fam}: {', '.join(names)}" for fam, names in families.items() if names)
+    summary = ", ".join(f"{kind}: {', '.join(names)}" for kind, names in families.items())
     return (True, f"{total} plugin(s) — {summary}")
 
 
@@ -454,10 +457,14 @@ def _check_routes(settings: Settings, app: Privyx) -> tuple[bool, str]:
     ]
     if invalid:
         return False, "invalid path or unsupported schema in proxy.routes: " + ", ".join(invalid)
-    if not proxy.routes:
-        return False, "no masking routes configured"
 
-    routes = masked_routes(app, settings)
+    mapping = settings.provider.path_mapping
+    prefix_note = ""
+    if proxy.mode == "transparent" and mapping.mode == "prefix" and mapping.strip_prefix:
+        prefix_note = (
+            f"Requests outside prefix {mapping.strip_prefix!r} return 404 before route matching. "
+            "Routes and the action for unlisted paths apply only within the prefix. "
+        )
     if proxy.mode == "gateway":
         disposition = "unlisted paths return 404; auxiliary routes are not served"
     elif proxy.passthrough_unknown:
@@ -467,12 +474,19 @@ def _check_routes(settings: Settings, app: Privyx) -> tuple[bool, str]:
         )
     else:
         disposition = "unlisted paths are blocked (403)"
+    if not proxy.routes:
+        message = "no masking routes configured"
+        if prefix_note:
+            message += f". {prefix_note}{disposition}"
+        return False, message
+
+    routes = masked_routes(app, settings)
     if not routes:
         return False, "no masking routes served in " + proxy.mode + " mode"
     missing = sorted(ProxyConfig().routes.keys() - routes.keys())
     coverage = ", ".join(f"{p} ({s})" for p, s in sorted(routes.items())) or "none"
     return True, (
-        f"{proxy.mode}: {len(routes)} masking route(s): {coverage}; {disposition}; "
+        f"{proxy.mode}: {prefix_note}{len(routes)} masking route(s): {coverage}; {disposition}; "
         f"default paths outside coverage: {', '.join(missing) or 'none'}"
     )
 

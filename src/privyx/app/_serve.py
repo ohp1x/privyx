@@ -223,14 +223,22 @@ def masked_routes(app: Privyx, settings: Settings) -> dict[str, str]:
 
     Raises:
         ConfigError: If a dialect's route is a path the map has already, a
-            route names no dialect, or the gateway's provider type is unknown.
+            route names no dialect, a plugin cannot be loaded, or the gateway's
+            provider type is unknown.
     """
+    from privyx.app._plugins import load_plugins
+    from privyx.dialects import Dialect
     from privyx.providers import GoogleProvider, Provider
     from privyx.proxy import served_routes
 
     add_default_routes(app, settings)
     routes = dict(settings.proxy.routes)
     if settings.proxy.mode != "gateway":
+        registry = app.registry(Dialect)
+        # A preset can name plugins that the initial config load did not set up.
+        if any(name not in registry for name in routes.values()):
+            load_plugins(settings, app)
+        dialect_types(app, routes)
         return routes
     provider = app.registry(Provider).get(settings.provider.type)
     return served_routes(

@@ -39,6 +39,10 @@ Components added with `app.add` sit beside those from `plugins.paths` and
 `Privyx` has registries of its own, so two in one process do not see each
 other's components.
 
+The `plugins` check in `app.diagnostics.doctor()` counts non-built-in
+components by kind and name, matching `app.plugins.list()`. Components added
+in Python count even when `plugins.enabled` is `false`.
+
 ## Services
 
 Each service is an attribute of the app, and experimental like it.
@@ -50,7 +54,7 @@ Each service is an attribute of the app, and experimental like it.
 | `app.features` | `list`, `get`, and `enable` or `disable` in this process, unsaved |
 | `app.config` | Read, explain, change, and validate the configuration |
 | `app.audit` | The audit trail and the tap: `totals`, `records`, `tap_files` |
-| `app.plugins` | `list`: what the config loads, and the packages installed |
+| `app.plugins` | `list` shows configured plugins, registered components, and installed packages |
 | `app.agents` | The agents `privyx run` launches |
 | `app.diagnostics` | The checks of `privyx doctor` and `privyx config lint` |
 | `app.inspection` | Detection span by span, and regex checks, for `privyx detect` |

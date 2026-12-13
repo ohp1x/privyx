@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
@@ -55,14 +56,23 @@ class Plugins:
             else []
         )
         origins = self._app._origins
+        registries = self._app._registries
         components = [
-            Added(kind, name, _source(origins.get((kind, name), "")), registry.extends(name))
-            for kind, registry in sorted(self._app._registries.items())
-            for name in registry.names()
-            if not registry.is_builtin(name)
+            Added(
+                kind, name, _source(origins.get((kind, name), "")), registries[kind].extends(name)
+            )
+            for kind, name in _component_names(self._app)
         ]
         installed = sorted((ep.name, ep.value) for ep in entry_points(group="privyx.plugins"))
         return PluginList(loaded, components, installed)
+
+
+def _component_names(app: Privyx) -> Iterator[tuple[str, str]]:
+    """Yield the registered non-built-in components in kind and name order."""
+    for kind, registry in sorted(app._registries.items()):
+        for name in registry.names():
+            if not registry.is_builtin(name):
+                yield kind, name
 
 
 def _source(origin: str) -> str:
