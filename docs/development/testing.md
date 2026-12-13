@@ -51,6 +51,61 @@ Unit tests check exact spans for synthetic examples of every built-in `API_KEY`
 family with `underscore_separates_words` enabled and disabled, and cover custom
 rules for that entity.
 
+## Name and postal address evaluation
+
+`tests/unit/detectors/name_address_corpus.jsonl` has 32 synthetic English and
+Indonesian cases with inline `PERSON` and `POSTAL_ADDRESS` labels. It covers
+greetings, short and abbreviated addresses, prose, and negative controls from
+prose, code, and logs. Label names without honorifics, and include all supplied
+address components and their separators within the address span.
+
+After installing the project dependencies, run the built-in regex baseline
+offline.
+
+```bash
+uv run --offline --no-sync python scripts/evaluate_name_address.py
+```
+
+The optional comparison runs both detectors offline on the same cases after
+you install the Presidio extra and model.
+
+```bash
+uv sync --locked --extra presidio
+uv pip install https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl
+uv run --offline --no-sync python scripts/evaluate_name_address.py --presidio
+```
+
+Presidio uses its English analyzer for both languages, a threshold of 0.35,
+and `PERSON` and `LOCATION` recognition. Treat each `LOCATION` as a candidate
+postal address. A city alone can therefore be a false positive or a partial
+address. Scoring uses detector spans before policy decisions or merging.
+Duplicates of the same type and offsets count once. Exact matches require
+the labeled type and both character offsets. A boundary error is a false
+positive that overlaps a label of the same type. A label without an exact
+match also counts as a false negative. Precision or recall with a zero
+denominator is `null`.
+
+The JSON report includes counts, precision, recall, boundary errors, the
+corpus SHA-256, detector options, and Python, package, and model versions.
+It contains no input text or matched values. The comparison requires a
+preinstalled model and stops before starting Presidio if it is missing.
+The regular test suite checks the scorer without running Presidio for this
+evaluation. Structured detection retains its own quality floors.
+
+### Reference run
+
+With Privyx 0.4.2, Python 3.12.16, Presidio Analyzer 2.2.366, spaCy 3.8.18, and
+`en_core_web_sm` 3.8.0, the built-in regex produced zero predictions in all
+four groups. Each group had seven labels, so recall was zero, precision was
+undefined, and boundary errors were zero. Presidio scored as follows.
+
+| Language | Entity | TP | FP | FN | Precision | Recall | Boundary errors |
+|---|---|---:|---:|---:|---:|---:|---:|
+| English | Person | 6 | 3 | 1 | 66.7% | 85.7% | 0 |
+| English | Postal address | 0 | 1 | 7 | 0% | 0% | 1 |
+| Indonesian | Person | 2 | 23 | 5 | 8.0% | 28.6% | 1 |
+| Indonesian | Postal address | 0 | 5 | 7 | 0% | 0% | 1 |
+
 ## Coding-agent payloads in CI
 
 `tests/integration/test_coding_agent_privacy.py` sends synthetic Claude Code,

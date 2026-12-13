@@ -1,0 +1,32 @@
+{"id":"en-01","language":"en","text":"Hi, ⟦PERSON:Nora Whitlock⟧! Are you free later?"}
+{"id":"en-02","language":"en","text":"Good morning ⟦PERSON:Malik Torres⟧, your order is ready."}
+{"id":"en-03","language":"en","text":"I left the draft with ⟦PERSON:Élodie Finch⟧ yesterday."}
+{"id":"en-04","language":"en","text":"Dr. ⟦PERSON:Priya Alder-Snow⟧ reviewed the form with ⟦PERSON:Lena O'Vale⟧."}
+{"id":"en-05","language":"en","text":"The envelope goes to ⟦POSTAL_ADDRESS:48 Cinderberry St.⟧ before noon."}
+{"id":"en-06","language":"en","text":"Leave the parcel at ⟦POSTAL_ADDRESS:905 Glass Fern Avenue, Apt 4B⟧."}
+{"id":"en-07","language":"en","text":"Please file the invoice for ⟦POSTAL_ADDRESS:17 Copper Wren Rd, Harbor Vale, OR 97098⟧ today."}
+{"id":"en-08","language":"en","text":"Shipping address:\n⟦POSTAL_ADDRESS:240 Kiteberry Ln\nUnit 2\nMist Hollow, WA 98099⟧"}
+{"id":"en-09","language":"en","text":"Thanks, ⟦PERSON:Jules Marlowe⟧. We'll send it to ⟦POSTAL_ADDRESS:63 Velvet Acorn Dr⟧."}
+{"id":"en-10","language":"en","text":"⟦PERSON:Amira Fenwick⟧ moved from ⟦POSTAL_ADDRESS:50 Thistle Finch Way⟧ to ⟦POSTAL_ADDRESS:9 Bramblewick Ct.⟧ yesterday."}
+{"id":"en-11","language":"en","text":"Hello team, the Copper Wren release is ready."}
+{"id":"en-12","language":"en","text":"It rained across Harbor Vale yesterday."}
+{"id":"en-13","language":"en","text":"INFO recipient_lookup status=zero_matches route=WestGate retries=17"}
+{"id":"en-14","language":"en","text":"WARN: Postal Address validation failed; street field is empty."}
+{"id":"en-15","language":"en","text":"def normalize_street(street_name): return street_name.strip()"}
+{"id":"en-16","language":"en","text":"const route = { name: 'North Loop', street: null, unit: 4 };"}
+{"id":"id-01","language":"id","text":"Halo, ⟦PERSON:Rani Wisesa⟧! Apa kabar?"}
+{"id":"id-02","language":"id","text":"Selamat pagi Pak ⟦PERSON:Faris Wicandra⟧, pesanan sudah siap."}
+{"id":"id-03","language":"id","text":"Tolong hubungi ⟦PERSON:Maya Ranupaksi⟧ sebelum rapat hari ini."}
+{"id":"id-04","language":"id","text":"Bu ⟦PERSON:Sekar Dwinata⟧ menitipkan dokumen itu kepada ⟦PERSON:Wening⟧."}
+{"id":"id-05","language":"id","text":"Antar paket ke ⟦POSTAL_ADDRESS:Jl. Kenari Embun No. 8⟧ besok."}
+{"id":"id-06","language":"id","text":"Toko pindah ke ⟦POSTAL_ADDRESS:Jalan Kapas Jingga Nomor 12, Blok C⟧."}
+{"id":"id-07","language":"id","text":"Simpan alamat ⟦POSTAL_ADDRESS:Jl. Awan Tembaga No. 14, RT 02/RW 04, Kota Purnama 40398⟧ di formulir."}
+{"id":"id-08","language":"id","text":"Alamat pengiriman:\n⟦POSTAL_ADDRESS:Gg. Bambu Perak 3\nPerum. Taman Embun Blok B2\nKota Rimbun 61298⟧"}
+{"id":"id-09","language":"id","text":"Terima kasih, ⟦PERSON:Dito Ardanusa⟧. Kiriman Anda ke ⟦POSTAL_ADDRESS:Jl. Renda Sore No. 9⟧ sedang diproses."}
+{"id":"id-10","language":"id","text":"⟦PERSON:Intan Dewarini⟧ pindah dari ⟦POSTAL_ADDRESS:Jln. Kaca Rimba 31⟧ ke ⟦POSTAL_ADDRESS:Jl. Padi Bulan No. 2⟧ kemarin."}
+{"id":"id-11","language":"id","text":"Halo semua, rilis Awan Tembaga sudah siap."}
+{"id":"id-12","language":"id","text":"Hujan turun di Kota Purnama sejak pagi."}
+{"id":"id-13","language":"id","text":"INFO pencarian_penerima status=kosong rute=GerbangBarat percobaan=17"}
+{"id":"id-14","language":"id","text":"PERINGATAN: Alamat Pengiriman kosong; kolom jalan belum diisi."}
+{"id":"id-15","language":"id","text":"def rapikan_jalan(nama_jalan): return nama_jalan.strip()"}
+{"id":"id-16","language":"id","text":"const rute = { nama: 'Pintu Utara', jalan: null, blok: 4 };"}
