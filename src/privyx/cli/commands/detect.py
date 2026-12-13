@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import sys
 
 import click
+
+from privyx.cli._options import json_option
 
 
 @click.command()
@@ -20,6 +23,7 @@ import click
     "--pattern", default=None, help="Check this regex: catastrophic backtracking and speed."
 )
 @click.option("--entity", default=None, help="Check the configured regex of this entity.")
+@json_option
 def detect(
     text: tuple[str, ...],
     use_stdin: bool,
@@ -28,6 +32,7 @@ def detect(
     explain: bool,
     pattern: str | None,
     entity: str | None,
+    as_json: bool,
 ) -> None:
     """Detect sensitive entities in text, or check a regex.
 
@@ -38,6 +43,10 @@ def detect(
     """
     from privyx.core import PrivyxError
 
+    if as_json and (transform or explain or pattern is not None or entity is not None):
+        raise click.UsageError(
+            "--json cannot be combined with --transform, --explain, --pattern, or --entity"
+        )
     if pattern is not None or entity is not None:
         if text or use_stdin or (pattern is not None and entity is not None):
             raise click.UsageError("--pattern or --entity checks one regex: leave out the rest")
@@ -50,17 +59,19 @@ def detect(
     if use_stdin:
         text = (sys.stdin.read(),)
     if not text:
+        if as_json:
+            raise click.UsageError("Provide text or use --stdin")
         click.echo("Usage: privyx detect [--stdin] <text>")
         sys.exit(1)
 
     try:
-        asyncio.run(_detect(" ".join(text), policy, transform, explain))
+        asyncio.run(_detect(" ".join(text), policy, transform, explain, as_json))
     except PrivyxError as exc:
         click.echo(f"Error: {exc}", err=True)
         sys.exit(1)
 
 
-async def _detect(text: str, policy: bool, transform: bool, explain: bool) -> None:
+async def _detect(text: str, policy: bool, transform: bool, explain: bool, as_json: bool) -> None:
     from privyx.app import Privyx
 
     inspection = Privyx().inspection
@@ -76,6 +87,12 @@ async def _detect(text: str, policy: bool, transform: bool, explain: bool) -> No
             click.echo(f"        {item.outcome}")
         return
     spans = await inspection.spans(text, policy=policy)
+    if as_json:
+        findings = [
+            {"start": span.start, "end": span.end, "category": span.entity} for span in spans
+        ]
+        click.echo(json.dumps({"findings": findings}, indent=2))
+        return
     if not spans:
         click.echo("No sensitive entities detected.")
         return
