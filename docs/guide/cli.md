@@ -745,7 +745,8 @@ Check the configuration, or `FILE` alone, and print its warnings. Prints
 ### `privyx config routes`
 
 The serving mode, the upstream, each path in `proxy.routes` with its wire
-schema, and what happens to any other path.
+schema, and what happens to any other path. The report checks that each
+route names a built-in dialect or one registered by a configured plugin.
 
 ```console
 $ privyx config routes
@@ -762,8 +763,9 @@ object with the proxy `mode`, an ordered list of `path` and `dialect` pairs
 (including wildcard routes supplied by plugins), and the `other` action for
 unlisted paths. In transparent mode, `other` is `"forward"` when passthrough is
 enabled and `"403"` when it is disabled. In gateway mode it is always `"404"`.
-The JSON omits the upstream URL. If the config fails to load, the command
-exits with status 1 and writes the error to stderr.
+The JSON omits the upstream URL. If the config fails to load or a route names
+an unknown dialect, the command exits with status 1 and writes the error to
+stderr. With `--json`, stdout is empty on these errors.
 
 For a gateway configured with only `/v1/chat/completions`, the report is
 
