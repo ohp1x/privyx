@@ -476,6 +476,74 @@ def test_lint_skips_detectors_it_cannot_run_offline(runner: CliRunner, tmp_path:
     assert "'DB_JOHN'" in groups["Set detectors.regex.underscore_separates_words: true"]
 
 
+@pytest.mark.parametrize(
+    ("config", "exit_code", "counts"),
+    [
+        pytest.param("{}\n", 0, {}, id="empty-config"),
+        pytest.param(
+            "detectors:\n  regex: false\n  offline: {type: llm}\n",
+            0,
+            {"checked": 0, "unchecked": 1, "spellings": 0, "samples": 0},
+            id="no-regex",
+        ),
+        pytest.param(
+            "detectors:\n  regex:\n    terms:\n      PROJECT: [apollo]\n",
+            1,
+            {"terms": 1, "spellings": 13, "leaks": 2},
+            id="findings",
+        ),
+        pytest.param(
+            "detectors:\n  regex:\n    decode: true\n    normalize: true\n"
+            "    terms:\n      PROJECT: [xz]\n  offline: {type: llm}\n",
+            0,
+            {"unchecked": 1, "warnings": 1, "terms": 1, "spellings": 13},
+            id="short-term-warning",
+        ),
+    ],
+)
+def test_lint_json_reports_only_counts(
+    runner: CliRunner, tmp_path: Path, config: str, exit_code: int, counts: dict[str, int]
+) -> None:
+    path = tmp_path / "c.yaml"
+    path.write_text(config, encoding="utf-8")
+
+    result = runner.invoke(cli, ["-c", str(path), "config", "lint", "--json"])
+
+    assert result.exit_code == exit_code, result.output
+    assert result.stderr == ""
+    report = json.loads(result.stdout)
+    assert report == {
+        "checked": 1,
+        "unchecked": 0,
+        "warnings": 0,
+        "terms": 0,
+        "spellings": 8,
+        "samples": 4,
+        "leaks": 0,
+        **counts,
+    }
+    assert all(type(count) is int for count in report.values())
+
+
+def test_lint_json_invalid_config_writes_only_to_stderr(runner: CliRunner, tmp_path: Path) -> None:
+    path = tmp_path / "c.yaml"
+    path.write_text("server:\n  port: invalid\n", encoding="utf-8")
+
+    result = runner.invoke(cli, ["-c", str(path), "config", "lint", "--json"])
+
+    assert result.exit_code == 1
+    assert result.stdout == ""
+    assert "invalid setting 'server.port'" in result.stderr
+
+
+def test_lint_json_rejects_unknown_options(runner: CliRunner) -> None:
+    result = runner.invoke(cli, ["config", "lint", "--json", "--unknown"])
+
+    assert result.exit_code == 2
+    assert result.stdout == ""
+    assert "No such option '--unknown'" in result.stderr
+
+
 # --------------------------------------------------------------------------
 # inspect session
 

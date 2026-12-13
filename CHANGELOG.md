@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Added
 
 - **CLI:** `detect --json` reports categories and character offsets for scripts without printing detected values
+- **CLI:** `privyx config lint --json` reports counts for CI without exposing terms, spellings, or warning text
 
 ### Fixed
 
