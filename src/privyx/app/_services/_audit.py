@@ -13,6 +13,7 @@ from collections import deque
 from collections.abc import Iterable, Iterator
 from contextlib import suppress
 from dataclasses import dataclass
+from itertools import batched
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -82,32 +83,27 @@ class Audit:
         """The latest displayable records of the active trail, in file order."""
         from privyx.events import record_line
 
-        recent: deque[str] = deque(maxlen=count)
+        def lines() -> Iterator[str]:
+            with (
+                suppress(FileNotFoundError),
+                self.path().open(encoding="utf-8", errors="replace") as fh,
+            ):
+                yield from fh
 
-        def collect(lines: Iterable[str]) -> None:
-            for record in _records(lines):
+        recent: deque[str] = deque(maxlen=count)
+        # Keep the last displayable records of each batch in one forward pass.
+        # The file can be truncated in place any time, including at EOF.
+        for batch in batched(lines(), 256):
+            latest: list[str] = []
+            for record in _records(reversed(batch)):
                 if record is not None:
                     try:
-                        recent.append(record_line(record))
+                        latest.append(record_line(record))
                     except Exception:  # a record with fields the formatter cannot display
                         continue
-
-        with (
-            suppress(FileNotFoundError),
-            self.path().open(encoding="utf-8", errors="replace") as fh,
-        ):
-            if fh.seekable():
-                window = 2 * count
-                tail: deque[str] = deque(maxlen=window)
-                with suppress(FileNotFoundError):
-                    tail.extend(fh)
-                collect(tail)
-                if len(recent) == count or len(tail) < window:
-                    return recent
-                # Rewind the open trail even if its path now points to a rotated file.
-                fh.seek(0)
-                recent.clear()
-            collect(fh)
+                    if len(latest) == count:
+                        break
+            recent.extend(reversed(latest))
         return recent
 
     def conversation(self, native: str, file: Path | None = None) -> list[dict[str, Any]]:

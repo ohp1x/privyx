@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 
-from privyx.core import Context, Detection, Services, Span
+from privyx.core import Context, Detection, FallbackDetection, Services, Span
 from privyx.detectors._base import Detector
 
 
@@ -45,4 +45,13 @@ class CompositeDetector(Detector):
         for result in results:
             for span in result.spans:
                 unique.setdefault((span.start, span.end, span.entity_type), span)
-        return Detection(spans=list(unique.values()), cacheable=all(r.cacheable for r in results))
+        fallbacks = [
+            pair
+            for result in results
+            if isinstance(result, FallbackDetection)
+            for pair in result.fallbacks
+        ]
+        spans, cacheable = list(unique.values()), all(r.cacheable for r in results)
+        if fallbacks:
+            return FallbackDetection(spans, fallbacks, cacheable=cacheable)
+        return Detection(spans, cacheable=cacheable)

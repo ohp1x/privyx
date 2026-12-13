@@ -65,6 +65,13 @@ class Changed:
     backup: Path | None = None
 
 
+_OTHER_PATHS = {
+    "404": "404",
+    "forward": "forwarded unchanged, without masking",
+    "403": "refused with 403 (proxy.passthrough_unknown is off)",
+}
+
+
 @dataclass(frozen=True)
 class Routes:
     """The request paths the proxy masks, and what it does with the others."""
@@ -73,7 +80,13 @@ class Routes:
     upstream: str
     routes: dict[str, str]
     other: str
-    other_action: str
+
+    @property
+    def other_action(self) -> str:
+        """The action code for the default route."""
+        return next(
+            (action for action, label in _OTHER_PATHS.items() if self.other == label), self.other
+        )
 
 
 class Config:
@@ -276,12 +289,7 @@ class Config:
             other_action = "forward"
         else:
             other_action = "403"
-        other = {
-            "404": "404",
-            "forward": "forwarded unchanged, without masking",
-            "403": "refused with 403 (proxy.passthrough_unknown is off)",
-        }[other_action]
-        return Routes(proxy.mode, resolve_base_url(settings), table, other, other_action)
+        return Routes(proxy.mode, resolve_base_url(settings), table, _OTHER_PATHS[other_action])
 
     def _target(self, scope: str, file: Path | None) -> Path:
         """The file a change goes to.

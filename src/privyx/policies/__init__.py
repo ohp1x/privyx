@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Any
 
 from privyx.core import lazy_attribute
 from privyx.policies._base import Policy
+from privyx.policies._base import select as select
 
 if TYPE_CHECKING:
     from privyx import Privyx

@@ -118,9 +118,12 @@ expects an email address, its validator can reject the token. Keep the session
 from `app.masking.mask` and pass it to `app.masking.unmask` with `fmt="json"`
 before calling `model_validate_json`.
 
-This example simulates the reply without calling a provider. Both masked
-email fields fail validation. After restoration, strict validation accepts
-the original contacts, including their integer IDs and boolean statuses.
+This example uses a separate config file and sets its own email masking
+rules. Other environment settings, such as a custom token format, still
+apply. The demonstration uses tokens that fail email validation and
+simulates the reply without calling a provider. After restoration, strict
+validation accepts the original contacts, including their integer IDs and
+boolean statuses.
 
 ```python
 --8<-- "examples/structured_output.py"

@@ -22,3 +22,29 @@ async def test_example_runs(path: Path, monkeypatch: pytest.MonkeyPatch) -> None
 
     monkeypatch.setattr(uvicorn.Server, "serve", serve)
     await runpy.run_path(str(path))["main"]()
+
+
+@pytest.mark.parametrize("settings", ["file", "environment"])
+async def test_structured_output_uses_its_own_masking_settings(
+    settings: str, home: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    if settings == "file":
+        config = home / "config.yaml"
+        config.write_text(
+            "detectors: {regex: false}\npolicy: {type: strict, allowed: [PHONE]}\n"
+            "operator: {type: redact}\n",
+            encoding="utf-8",
+        )
+        monkeypatch.setenv("PRIVYX_CONFIG", str(config))
+    else:
+        monkeypatch.setenv("PRIVYX_DETECTORS__REGEX__DISABLE", '["EMAIL"]')
+        monkeypatch.setenv("PRIVYX_POLICY__TYPE", "strict")
+        monkeypatch.setenv("PRIVYX_POLICY__ALLOWED", '["PHONE"]')
+        monkeypatch.setenv("PRIVYX_OPERATOR__TYPE", "redact")
+
+    await runpy.run_path(str(next(p for p in EXAMPLES if p.stem == "structured_output")))["main"]()
+
+    assert capsys.readouterr().out.splitlines() == [
+        "Masked JSON rejected at both email fields.",
+        "Restored JSON passed strict validation for 2 contacts.",
+    ]

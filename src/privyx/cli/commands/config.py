@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sys
+from contextlib import nullcontext, redirect_stdout
 from pathlib import Path
 from typing import Any
 
@@ -308,7 +309,8 @@ def lint(as_json: bool) -> None:
     from privyx.core import PrivyxError
 
     try:
-        found = asyncio.run(Privyx().diagnostics.lint())
+        with redirect_stdout(sys.stderr) if as_json else nullcontext():
+            found = asyncio.run(Privyx().diagnostics.lint())
     except PrivyxError as exc:
         fail(exc)
     if as_json:
@@ -355,7 +357,8 @@ def routes(as_json: bool) -> None:
     from privyx.security import redact
 
     try:
-        found = Privyx().config.routes()
+        with redirect_stdout(sys.stderr) if as_json else nullcontext():
+            found = Privyx().config.routes()
     except PrivyxError as exc:
         fail(exc)
     if as_json:

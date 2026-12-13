@@ -528,12 +528,12 @@ def test_audit_tail_matches_a_full_scan_of_mixed_logs(tmp_path):
         assert _audit_tail(app) == _full_audit_tail(audit), i
 
 
-def test_audit_tail_only_parses_the_recent_window_when_it_is_enough(tmp_path, monkeypatch):
+def test_audit_tail_only_parses_enough_records_per_batch(tmp_path, monkeypatch):
     from privyx.app._services import _audit
 
     audit, app = _audit_app(tmp_path)
-    lines = [_record("session.restore", 1000.0, transformations=i) for i in range(50)]
-    lines += [line for i in range(50, 60) for line in (_record("session.restore", i), "bad")]
+    lines = [_record("session.restore", 1000.0, transformations=i) for i in range(512)]
+    lines += [line for i in range(512, 522) for line in (_record("session.restore", i), "bad")]
     audit.write_text("\n".join(lines))
     expected = _full_audit_tail(audit)
     parsed = []
@@ -544,7 +544,11 @@ def test_audit_tail_only_parses_the_recent_window_when_it_is_enough(tmp_path, mo
 
     monkeypatch.setattr(_audit, "json", SimpleNamespace(loads=loads))
     assert _audit_tail(app) == expected
-    assert parsed == lines[-20:]
+    assert parsed == [
+        *reversed(lines[246:256]),
+        *reversed(lines[502:512]),
+        *reversed(lines[512:]),
+    ]
 
 
 @pytest.mark.parametrize(
@@ -562,6 +566,8 @@ def test_audit_tail_only_parses_the_recent_window_when_it_is_enough(tmp_path, mo
                 os.name == "nt", reason="Windows can block deleting open files"
             ),
         ),
+        "copytruncate",
+        "copytruncate-empty",
         "nonseekable",
     ],
 )
@@ -570,7 +576,7 @@ def test_audit_tail_reads_one_trail_when_the_recent_window_is_too_short(
 ):
     audit, app = _audit_app(tmp_path)
     lines = [_record("session.restore", 1000.0, transformations=i) for i in range(12)]
-    content = "\n".join(lines + ["bad"] * 20)
+    content = "\n".join(lines + ["bad"] * 300)
     audit.write_text(content)
     expected = _full_audit_tail(audit)
     open_path = Path.open
@@ -609,10 +615,14 @@ def test_audit_tail_reads_one_trail_when_the_recent_window_is_too_short(
                         rotated = True
                         if change == "unlink":
                             audit.unlink()
-                        else:
+                        elif change == "replace":
                             audit.rename(tmp_path / "audit.jsonl.1")
                             with open_path(audit, "w") as replacement:
                                 replacement.write(_record("new.file", 2000.0))
+                        else:
+                            with open_path(audit, "w") as replacement:
+                                if change == "copytruncate":
+                                    replacement.write(_record("new.file", 2000.0))
 
             yield RotatingTrail()
 

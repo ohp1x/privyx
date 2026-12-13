@@ -544,6 +544,51 @@ def test_lint_json_rejects_unknown_options(runner: CliRunner) -> None:
     assert "No such option '--unknown'" in result.stderr
 
 
+@pytest.mark.parametrize(
+    ("args", "lint_leaks", "expected"),
+    [
+        (
+            ["detect", EMAIL],
+            False,
+            {"findings": [{"start": 0, "end": len(EMAIL), "category": "EMAIL"}]},
+        ),
+        (["config", "lint"], False, {"leaks": 0}),
+        (["config", "lint"], True, {"leaks": 2}),
+        (["config", "routes"], False, {"mode": "transparent"}),
+    ],
+)
+def test_json_report_keeps_plugin_messages_on_stderr(
+    runner: CliRunner, tmp_path: Path, args: list[str], lint_leaks: bool, expected: dict[str, Any]
+) -> None:
+    plugin = tmp_path / "demo.py"
+    plugin.write_text(
+        "import click\n"
+        "print('Importing demo')\n"
+        "def setup(app):\n"
+        "    click.echo('Setting up demo')\n",
+        encoding="utf-8",
+    )
+    config = tmp_path / "config.yaml"
+    settings = f"plugins:\n  enabled: true\n  paths: [{plugin.as_posix()}]\n"
+    if lint_leaks:
+        settings += "detectors:\n  regex:\n    terms: {PROJECT: [apollo]}\n"
+    config.write_text(settings, encoding="utf-8")
+    command = ["-c", str(config), *args]
+    diagnostics = "Importing demo\nSetting up demo\n"
+
+    result = runner.invoke(cli, [*command, "--json"])
+    assert result.exit_code == int(lint_leaks), result.output
+    report = json.loads(result.stdout)
+    assert isinstance(report, dict)
+    assert {key: report[key] for key in expected} == expected
+    assert result.stderr == diagnostics
+
+    human = runner.invoke(cli, command)
+    assert human.exit_code == result.exit_code
+    assert human.stdout.startswith(diagnostics)
+    assert human.stderr == ""
+
+
 # --------------------------------------------------------------------------
 # inspect session
 

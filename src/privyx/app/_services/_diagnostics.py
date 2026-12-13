@@ -23,6 +23,8 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
+from privyx.policies import select
+
 if TYPE_CHECKING:
     from privyx.app import Privyx
     from privyx.config.schema import Settings
@@ -182,7 +184,7 @@ async def _probe_sample(
         context = Context()
         detection = await detector.detect(text, context)
         if policy is not None:
-            detection = await policy.decide(detection, context)
+            detection = await select(policy, detection, context)
         if detection.spans:
             return text, detection.merged(text)
     return "", Detection()
@@ -705,6 +707,6 @@ async def _missing(probe: _Probe, detector: Detector, policy: Policy | None) -> 
     text, context = probe.text, Context()
     detection = await detector.detect(text, context)
     if policy is not None:
-        detection = await policy.decide(detection, context)
+        detection = await select(policy, detection, context)
     masked = {i for s in detection.merged(text).spans for i in range(s.start, s.end)}
     return probe.sensitive() - masked

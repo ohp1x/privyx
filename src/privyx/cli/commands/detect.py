@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import sys
+from contextlib import redirect_stdout
 
 import click
 
@@ -74,6 +75,14 @@ def detect(
 async def _detect(text: str, policy: bool, transform: bool, explain: bool, as_json: bool) -> None:
     from privyx.app import Privyx
 
+    if as_json:
+        with redirect_stdout(sys.stderr):
+            spans = await Privyx().inspection.spans(text, policy=policy)
+        findings = [
+            {"start": span.start, "end": span.end, "category": span.entity} for span in spans
+        ]
+        click.echo(json.dumps({"findings": findings}, indent=2))
+        return
     inspection = Privyx().inspection
     if explain:
         explained = await inspection.explain(text, policy=policy)
@@ -87,12 +96,6 @@ async def _detect(text: str, policy: bool, transform: bool, explain: bool, as_js
             click.echo(f"        {item.outcome}")
         return
     spans = await inspection.spans(text, policy=policy)
-    if as_json:
-        findings = [
-            {"start": span.start, "end": span.end, "category": span.entity} for span in spans
-        ]
-        click.echo(json.dumps({"findings": findings}, indent=2))
-        return
     if not spans:
         click.echo("No sensitive entities detected.")
         return
