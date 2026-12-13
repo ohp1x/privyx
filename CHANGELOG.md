@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- **Detection:** a synthetic English and Indonesian evaluation compares name and postal address detection with built-in regex and optional Presidio
+
 ### Fixed
 
 - **CLI:** `config routes` rejects unregistered dialects in transparent mode
