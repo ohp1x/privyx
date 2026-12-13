@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- **Python:** the doctor check counts components added in code even when no plugin paths or modules are configured
+
 ## [0.4.2] - 2026-12-13
 
 ### Added
