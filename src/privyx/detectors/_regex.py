@@ -7,7 +7,7 @@ from typing import Any
 
 from pydantic import Field
 
-from privyx.core import Context, Detection
+from privyx.core import Context, Detection, Span
 from privyx.detectors import _catalog as catalog
 from privyx.detectors import _decode as decode
 from privyx.detectors import _normalize as normalize
@@ -16,6 +16,7 @@ from privyx.detectors._pattern import (
     _CHECKS,
     _REQUIRED_LITERALS,
     UNDERSCORE_SPLIT,
+    URL_CREDENTIAL_PATTERN,
     _builtin,
     _builtins,
     _check_for,
@@ -79,6 +80,8 @@ class RegexDetector(Detector):
         _validate(combined)
         settings = _pattern_options(config, combined)
         self._decode = settings["decode"]
+        self._builtin_url_credentials = combined.get("URL_CREDENTIAL") == URL_CREDENTIAL_PATTERN
+        self._builtin_email = "EMAIL" in combined and _builtin("EMAIL", combined["EMAIL"])
         self._normalize = settings["normalize"]
         threshold = settings.get("entropy_threshold", catalog.ENTROPY_THRESHOLD)
         checks = {**_CHECKS, "HIGH_ENTROPY": catalog.high_entropy(threshold)}
@@ -105,13 +108,40 @@ class RegexDetector(Detector):
 
     def detect_sync(self, text: str, context: Context) -> Detection:
         detection = _detect(self._compiled, text)
+        url_separators: set[int] | None = None
         if self._decode:
-            detection.spans += decode.hidden(text, lambda t: _detect(self._compiled, t)).spans
+            url_passwords: list[Span] | None = [] if self._builtin_url_credentials else None
+            hidden = decode.hidden(
+                text, lambda t: _detect(self._compiled, t), url_passwords=url_passwords
+            )
+            if url_passwords:
+                url_separators = set()
+                raw_starts = {s.start for s in detection.spans if s.entity_type == "URL_CREDENTIAL"}
+                decoded_ranges = {
+                    (s.start, s.end) for s in hidden.spans if s.entity_type == "URL_CREDENTIAL"
+                }
+                for span in url_passwords:
+                    if span.start in raw_starts:
+                        continue
+                    url_separators.add(span.end)
+                    if (span.start, span.end) not in decoded_ranges:
+                        hidden.spans.append(span)
+            detection.spans += hidden.spans
         if self._normalize:
             found = normalize.normalized(text, lambda t: _detect(self._compiled, t))
             # What the scan of the text as written found already: counted once.
             seen = {(s.start, s.end, s.entity_type) for s in detection.spans}
             detection.spans += [
                 s for s in found.spans if (s.start, s.end, s.entity_type) not in seen
+            ]
+        if self._builtin_email and url_separators:
+            detection.spans = [
+                s
+                for s in detection.spans
+                if not (
+                    s.entity_type == "EMAIL"
+                    and (at := s.text.find("@")) >= 0
+                    and s.start + at in url_separators
+                )
             ]
         return detection

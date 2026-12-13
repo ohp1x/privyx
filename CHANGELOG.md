@@ -8,7 +8,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- **CLI:** `privyx config explain` shows the source of a group supplied by a single config file in both text and JSON
 - **CLI:** `privyx doctor` counts all registered plugin components, including agents, dialects, features, and secret resolvers
+
+### Security
+
+- **Detection:** with `decode: true`, mask URL passwords when percent encoding hides their separators while preserving the rest of the URL
 
 ## [0.4.1] - 2026-12-13
 
