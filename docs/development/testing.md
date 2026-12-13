@@ -54,20 +54,29 @@ Codex, and OpenAI Chat payloads through the transparent ASGI app into a local
 mock upstream. It needs neither an agent CLI nor a provider account, and runs
 with the regular test suite.
 
-Each content surface has a distinct canary: instructions, prompt, tool and
-parameter descriptions, echoed tool arguments, source and log text in tool
-results, and machine metadata (including Codex's header). The upstream checks
+For Messages, Responses, and Chat Completions, each content surface has a
+distinct canary: instructions, prompt, tool and parameter descriptions, echoed
+tool arguments, source and log text in tool results, and machine metadata
+(including Codex's header). The upstream checks
 that all ten values were masked, then echoes their tokens as text and tool
 arguments. The client must receive every original value, with no tokens left.
 Streaming replies split tokens and JSON arguments across SSE events and split
 the encoded events across byte chunks.
 
-The matrix covers Messages, Responses, and Chat Completions, batch and streaming
-replies, and ephemeral and conversation sessions. Each case sends two requests
-to exercise cached detection and session reuse, checks stable instructions and
-tool descriptions, and verifies that the audit trail holds no canary values.
-These are synthetic protocol checks; the real-agent harness below also tests
-the installed CLI's behavior.
+Those cases send two requests with batch or streaming replies under both
+ephemeral and conversation sessions. They exercise cached detection and
+session reuse, check stable instructions and tool descriptions, and verify that
+the audit trail holds no canary values.
+
+The same ASGI matrix covers native Gemini (batch, SSE, and JSON arrays) and
+Ollama chat (batch and NDJSON) under both session strategies. The second turn
+resends the first turn's text and tool call in the conversation history. The
+mock checks masking on both turns and echoes masked text into the reply and
+its structured tool arguments. The tests check restoration across native
+stream chunks, session reuse or cleanup, and a metadata-only audit trail
+correlated by request and session.
+
+The real-agent harness below also tests the installed CLI's behavior.
 
 ## Running
 
