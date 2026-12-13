@@ -457,14 +457,14 @@ def setup(app):
 """
 
 
-def _relay_config(tmp_path: Path) -> Path:
+def _relay_config(tmp_path: Path, *, mode: str = "gateway") -> Path:
     plugin = tmp_path / "relay.py"
     plugin.write_text(_RELAY, encoding="utf-8")
     config = tmp_path / "config.yaml"
     written = {
         "plugins": {"paths": [str(plugin)]},
         "provider": {"type": "acme-relay", "base_url": "https://llm.example.com"},
-        "proxy": {"mode": "gateway"},
+        "proxy": {"mode": mode},
     }
     config.write_text(yaml.safe_dump(written), encoding="utf-8")
     return config
@@ -538,10 +538,13 @@ def test_routes_writes_effective_routes_as_json(
     }
 
 
-def test_routes_json_includes_plugin_wildcard_in_order(runner: CliRunner, tmp_path: Path) -> None:
+@pytest.mark.parametrize("mode", ["transparent", "gateway"])
+def test_routes_json_includes_plugin_wildcard_in_order(
+    runner: CliRunner, tmp_path: Path, mode: str
+) -> None:
     from privyx.app import Privyx
 
-    config = _relay_config(tmp_path)
+    config = _relay_config(tmp_path, mode=mode)
     expected = Privyx(config=config).config.routes()
 
     result = runner.invoke(cli, ["-c", str(config), "config", "routes", "--json"])
@@ -551,6 +554,31 @@ def test_routes_json_includes_plugin_wildcard_in_order(runner: CliRunner, tmp_pa
     routes = json.loads(result.stdout)["routes"]
     assert [(row["path"], row["dialect"]) for row in routes] == list(expected.routes.items())
     assert {"path": "/model/*/converse", "dialect": "acme-converse"} in routes
+
+
+def test_routes_accepts_a_dialect_from_a_selected_preset(runner: CliRunner, tmp_path: Path) -> None:
+    plugin = tmp_path / "relay.py"
+    plugin.write_text(_RELAY, encoding="utf-8")
+    config = tmp_path / "config.yaml"
+    written = {
+        "presets": {
+            "relay": {
+                "plugins": {"paths": [str(plugin)]},
+                "proxy": {"routes": {"/model/*/converse": "acme-converse"}},
+            }
+        }
+    }
+    config.write_text(yaml.safe_dump(written), encoding="utf-8")
+
+    result = runner.invoke(
+        cli, ["-c", str(config), "--preset", "relay", "config", "routes", "--json"]
+    )
+
+    assert result.exit_code == 0, result.stderr
+    assert result.stderr == ""
+    assert json.loads(result.stdout)["routes"] == [
+        {"path": "/model/*/converse", "dialect": "acme-converse"}
+    ]
 
 
 def test_routes_json_can_report_no_routes(runner: CliRunner, tmp_path: Path) -> None:
@@ -578,6 +606,30 @@ def test_routes_sends_config_errors_to_stderr(
     assert result.exit_code == 1
     assert result.stdout == ""
     assert "proxy.mode" in result.stderr
+
+
+@pytest.mark.parametrize("mode", ["transparent", "gateway"])
+@pytest.mark.parametrize("opts", [[], ["--json"]], ids=["text", "json"])
+def test_routes_rejects_unknown_dialect_like_asgi(
+    runner: CliRunner, tmp_path: Path, mode: str, opts: list[str]
+) -> None:
+    from privyx.app import Privyx
+    from privyx.core import ConfigError
+
+    config = tmp_path / "bad.yaml"
+    config.write_text(
+        f"proxy:\n  mode: {mode}\n  routes:\n    /v1/messages: anthropic\n"
+        "    /example: unknown-example\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ConfigError, match="unknown dialect type 'unknown-example'") as rejected:
+        Privyx(config=config).asgi()
+
+    result = runner.invoke(cli, ["-c", str(config), "config", "routes", *opts])
+
+    assert result.exit_code == 1
+    assert result.stdout == ""
+    assert result.stderr == f"Error: {rejected.value}\n"
 
 
 def test_routes_json_rejects_misplaced_config_option(runner: CliRunner) -> None:
