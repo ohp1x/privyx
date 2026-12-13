@@ -142,7 +142,7 @@ class Config:
         return Explained(
             key=dotted,
             value=value,
-            source=", ".join(under) if len(under) > 1 else sources.get(dotted, "defaults"),
+            source=", ".join(under) or "defaults",
             default=default,
             env=None if isinstance(settable, str) else env_name(parts),
             aliases=aliases,

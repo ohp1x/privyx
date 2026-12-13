@@ -592,6 +592,9 @@ and the disposition of unlisted paths. Passthrough prints a warning; invalid
 routes fail. Exits with a non-zero status if any check fails. `--json` writes
 the checks as a JSON list instead, each with its `name`, `ok`, and `message`.
 
+The `plugins` check counts the registered non-built-in components and lists
+their names by kind, matching the component inventory in [`privyx plugin list`](#privyx-plugin).
+
 Configuration is loaded once per invocation, including password-manager
 references, and all checks use the same settings. A later invocation reads
 configuration again. If loading fails, doctor reports a single configuration
@@ -680,6 +683,9 @@ $ privyx config get server.port
 Print a setting's value, the layer it comes from, its default, and the
 environment variable that sets it, with the older names of that variable. `--json`
 writes the same fields as a JSON object.
+
+For a group, `source` lists the layers that supplied its effective values, in
+alphabetical order when there are several.
 
 ```console
 $ privyx config explain server.port

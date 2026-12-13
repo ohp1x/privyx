@@ -514,11 +514,16 @@ def test_a_provider_gets_the_resolved_url_and_key(tmp_path: Path) -> None:
     assert provider.options.base_url == "http://localhost:20128"  # the generic default
 
 
-def test_doctor_loads_plugins_from_modules(bundle: str) -> None:
+def test_doctor_loads_plugins_from_modules(bundle: str, monkeypatch: pytest.MonkeyPatch) -> None:
     from privyx.app._services._diagnostics import _check_plugins
 
+    def unexpected_entry_points(**kwargs):
+        pytest.fail("doctor should not enumerate installed plugins")
+
+    monkeypatch.setattr("importlib.metadata.entry_points", unexpected_entry_points)
     ok, detail = _check_plugins(Settings(plugins={"modules": [bundle]}), Privyx())
-    assert ok and "bundle" in detail
+    assert ok
+    assert detail == "1 plugin(s) — detector: bundle"
 
 
 # --- the schema -------------------------------------------------------------

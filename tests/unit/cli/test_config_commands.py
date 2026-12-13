@@ -160,6 +160,48 @@ def test_explain_names_the_value_its_layer_default_and_variables(
     assert data["source"] == managed and data["default"] == 8000
 
 
+@pytest.mark.parametrize(
+    ("included_terms", "terms", "sources"),
+    [
+        pytest.param("", "", (), id="defaults"),
+        pytest.param("", "PROJECT: [apollo], ORG: [acme]", ("a-config.yaml",), id="single"),
+        pytest.param("PROJECT: [atlas]", "PROJECT: [apollo]", ("a-config.yaml",), id="override"),
+        pytest.param(
+            "ORG: [acme]", "PROJECT: [apollo]", ("a-config.yaml", "z-base.yaml"), id="mixed"
+        ),
+    ],
+)
+@pytest.mark.parametrize("as_json", [False, True], ids=["text", "json"])
+def test_explain_names_the_effective_sources_of_a_group(
+    runner: CliRunner,
+    tmp_path: Path,
+    included_terms: str,
+    terms: str,
+    sources: tuple[str, ...],
+    as_json: bool,
+) -> None:
+    config = tmp_path / "a-config.yaml"
+    include = ""
+    if included_terms:
+        (tmp_path / "z-base.yaml").write_text(
+            f"detectors:\n  regex:\n    terms: {{{included_terms}}}\n", encoding="utf-8"
+        )
+        include = "include: z-base.yaml\n"
+    config.write_text(
+        f"{include}detectors:\n  regex:\n    terms: {{{terms}}}\n" if terms else "{}\n",
+        encoding="utf-8",
+    )
+    command = ["-c", str(config), "config", "explain", "detectors.regex.terms"]
+    result = runner.invoke(cli, [*command, "--json"] if as_json else command)
+
+    assert result.exit_code == 0, result.output
+    source = ", ".join(str(tmp_path / name) for name in sources) or "defaults"
+    if as_json:
+        assert json.loads(result.stdout)["source"] == source
+    else:
+        assert f"  source:  {source}" in result.stdout.splitlines()
+
+
 def test_explain_masks_a_credential(runner: CliRunner, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("PRIVYX_API_KEY", "sk-" + "explained-secret")
 
