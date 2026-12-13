@@ -20,7 +20,10 @@ async def test_example_runs(path: Path, monkeypatch: pytest.MonkeyPatch) -> None
     async def serve(self: uvicorn.Server, *args: object, **kwargs: object) -> None:
         """Return at once instead of listening until Ctrl-C."""
 
-    monkeypatch.setattr(uvicorn.Server, "serve", serve)
+    if path.stem == "fastapi_gateway":
+        monkeypatch.setattr(uvicorn.Server, "serve", serve)
+    if path.stem == "async_openai":
+        pytest.importorskip("openai")
     await runpy.run_path(str(path))["main"]()
 
 

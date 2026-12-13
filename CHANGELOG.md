@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- **Examples:** use `AsyncOpenAI` with Privyx in the same process to restore ordinary and streamed replies from a mock provider
+
 ## [0.4.2] - 2026-12-13
 
 ### Added

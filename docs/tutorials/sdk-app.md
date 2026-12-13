@@ -371,6 +371,28 @@ privyx audit stats --since 24h     # totals and masked entity types
 Neither shows content. To see the masked text itself while you develop, use
 `privyx detect --transform` on a sample of what your app sends.
 
+## AsyncOpenAI in the same process
+
+From the repository root, run the [async SDK example](https://github.com/ohp1x/privyx/blob/main/examples/async_openai.py).
+It uses the optional `providers` extra, a synthetic contact, and a dummy key.
+
+```bash
+uv run --extra providers python examples/async_openai.py
+```
+
+Uvicorn runs `Privyx.asgi()` in a task on an ephemeral loopback port and
+handles ASGI startup and shutdown. `AsyncOpenAI` calls the Chat Completions
+route, and the mock upstream on the same listener echoes the placeholder
+Privyx sent it. The SDK receives restored JSON before `model_validate_json`
+checks the email, integer, and boolean fields. The SDK also receives the
+original address in the stream when the mock splits its placeholder across
+SSE events.
+
+The stream context closes the response when the caller is cancelled. The
+outer context closes the SDK client, then shuts down the server and lets the
+Privyx lifespan release its resources. The integration tests hold the mock
+stream open to check both early delivery and cleanup on cancellation.
+
 ## Next steps
 
 - [Your own names and terms](custom-terms.md): the built-in patterns do not
