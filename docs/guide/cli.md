@@ -469,6 +469,7 @@ Show what the configured detector and policy find in a text.
 
 ```bash
 privyx detect [--transform] [--no-policy] [--explain] TEXT...
+privyx detect --json [--no-policy] TEXT...
 privyx detect --entity NAME
 privyx detect --pattern REGEX
 echo "mail alice@example.com" | privyx detect --stdin
@@ -480,8 +481,29 @@ echo "mail alice@example.com" | privyx detect --stdin
 | `--policy` / `--no-policy` | Apply the configured policy (default) or show every detection. |
 | `--explain` | For each span, the detector and rule that found it (a built-in pattern, your `patterns`, or your `terms`) and whether the policy masks all of it, part of it, or none. |
 | `--stdin` | Read the text from standard input. |
+| `--json` | Write one JSON object to stdout with each finding's `start`, `end`, and `category`. The detected text is omitted. |
 | `--entity NAME` | Check the regex of this entity instead of detecting: the configured one, or a built-in such as `EMAIL`. |
 | `--pattern REGEX` | Check this regex instead of detecting, for one you are writing. |
+
+```console
+$ printf '%s\n' '😀 mail ana@example.com' | privyx detect --stdin --json
+{
+  "findings": [
+    {
+      "start": 7,
+      "end": 22,
+      "category": "EMAIL"
+    }
+  ]
+}
+```
+
+Offsets count Unicode code points from zero, with an exclusive `end`. Multiple
+text arguments are joined with a single space. A successful scan exits with
+status 0 and returns `{"findings": []}` when there are no findings. `--no-policy`
+includes findings the policy would filter out. `--json` is incompatible with
+`--transform`, `--explain`, `--entity`, and `--pattern`. Configuration errors exit
+with status 1 and usage errors with status 2, both with diagnostics on stderr.
 
 `--entity` and `--pattern` take no text and cannot be combined. They report
 whether the regex can backtrack catastrophically, and how fast it scans
