@@ -47,6 +47,10 @@ string literals, multiline triple-quoted secrets, quoted `.env` values, and
 CLI credentials with or without `=`. Negative samples keep type declarations,
 environment references, timestamps, and a following CLI flag readable.
 
+Unit tests check exact spans for synthetic examples of every built-in `API_KEY`
+family with `underscore_separates_words` enabled and disabled, and cover custom
+rules for that entity.
+
 ## Coding-agent payloads in CI
 
 `tests/integration/test_coding_agent_privacy.py` sends synthetic Claude Code,
