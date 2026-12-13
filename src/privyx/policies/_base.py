@@ -38,10 +38,10 @@ async def select(policy: Policy, detection: Detection, context: Context) -> Dete
     primary = Detection(list(detection.spans), cacheable=detection.cacheable)
     chosen = await policy.decide(primary, context)
     if alternatives := detection.alternatives(chosen):
-        fallback = await policy.decide(Detection(alternatives), context)
-        return Detection(
-            chosen.spans + fallback.spans, cacheable=chosen.cacheable and fallback.cacheable
-        )
+        # A policy can limit matches across the entire input. Let it reconsider
+        # all candidates together when a fallback becomes available.
+        candidates = Detection(detection.spans + alternatives, cacheable=detection.cacheable)
+        return await policy.decide(candidates, context)
     return chosen
 
 

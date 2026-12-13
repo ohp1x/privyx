@@ -273,6 +273,10 @@ Decides which detected spans are replaced. Override `decide_sync`, or the async
 `decide`. It may only keep or drop spans: `PolicySuite` fails a policy that
 adds one.
 
+If the policy drops a decoded URL credential, Privyx can call it again
+with overlapping email matches included. The second decision applies to
+the whole set of detections, so a limit on matches still holds.
+
 ```python
 # privyx_acme/policy.py
 from privyx.core import Context, Detection

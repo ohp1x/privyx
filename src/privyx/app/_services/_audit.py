@@ -13,7 +13,6 @@ from collections import deque
 from collections.abc import Iterable, Iterator
 from contextlib import suppress
 from dataclasses import dataclass
-from itertools import batched
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -83,27 +82,25 @@ class Audit:
         """The latest displayable records of the active trail, in file order."""
         from privyx.events import record_line
 
-        def lines() -> Iterator[str]:
-            with (
-                suppress(FileNotFoundError),
-                self.path().open(encoding="utf-8", errors="replace") as fh,
-            ):
-                yield from fh
-
         recent: deque[str] = deque(maxlen=count)
-        # Keep the last displayable records of each batch in one forward pass.
-        # The file can be truncated in place any time, including at EOF.
-        for batch in batched(lines(), 256):
-            latest: list[str] = []
-            for record in _records(reversed(batch)):
-                if record is not None:
+        with (
+            suppress(FileNotFoundError),
+            self.path().open(encoding="utf-8", errors="replace") as fh,
+        ):
+            # Never rewind a trail that may have been truncated. Read about a
+            # million characters at a time, always finishing the last line.
+            while batch := fh.readlines(1_000_000):
+                latest: list[str] = []
+                for record in _records(reversed(batch)):
+                    if record is None:
+                        continue
                     try:
                         latest.append(record_line(record))
                     except Exception:  # a record with fields the formatter cannot display
                         continue
                     if len(latest) == count:
                         break
-            recent.extend(reversed(latest))
+                recent.extend(reversed(latest))
         return recent
 
     def conversation(self, native: str, file: Path | None = None) -> list[dict[str, Any]]:

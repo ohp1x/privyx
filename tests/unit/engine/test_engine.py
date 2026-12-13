@@ -18,7 +18,7 @@ from privyx.engine import PrivacyEngine
 from privyx.engine._engine import KEY_PROBE_LIMIT
 from privyx.operators._pseudonym import PseudonymOperator
 from privyx.operators._redact import RedactOperator
-from privyx.policies import DefaultPolicy, StrictPolicy
+from privyx.policies import DefaultPolicy, Policy, StrictPolicy
 from privyx.testing import audit_to, opened
 from privyx.vaults import MemoryVault
 
@@ -128,6 +128,29 @@ async def test_url_password_falls_back_to_an_allowed_detection(
     assert span.original == original
     assert masked.text == text[:start] + span.replacement + text[end:]
     assert (await engine.restore(masked.text, session.session_id)).text == text
+
+
+async def test_url_fallback_respects_a_policy_limit_across_all_matches() -> None:
+    class FirstEmailPolicy(Policy):
+        name = "first-email"
+
+        def decide_sync(self, detection: Detection, context: Context) -> Detection:
+            return Detection([s for s in detection.spans if s.entity_type == "EMAIL"][:1])
+
+    app = Privyx(
+        detectors={"regex": {"decode": True}},
+        policy={"type": "first-email"},
+        vault={"type": "memory"},
+        anchor={"secret": ""},
+    )
+    app.add(FirstEmailPolicy)
+    email = "ana@example.com"
+    rest = " and https://alice%3Acanary@db.example/path"
+    (span,) = await app.inspection.spans(email + rest)
+    assert (span.entity, span.text) == ("EMAIL", email)
+    masked = await app.masking.mask(email + rest)
+    assert masked.text == "<PRIVYX_EMAIL_1>" + rest
+    assert await app.masking.unmask(masked.text, session=masked.session) == email + rest
 
 
 @pytest.mark.parametrize("merge_before_policy", [False, True])

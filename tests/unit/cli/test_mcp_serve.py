@@ -8,7 +8,7 @@ import subprocess
 import sys
 from collections import deque
 from contextlib import contextmanager, suppress
-from io import StringIO, UnsupportedOperation
+from io import IOBase, StringIO, UnsupportedOperation
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -528,27 +528,34 @@ def test_audit_tail_matches_a_full_scan_of_mixed_logs(tmp_path):
         assert _audit_tail(app) == _full_audit_tail(audit), i
 
 
-def test_audit_tail_only_parses_enough_records_per_batch(tmp_path, monkeypatch):
+def test_audit_tail_skips_parsing_most_of_a_clean_trail(tmp_path, monkeypatch):
     from privyx.app._services import _audit
 
     audit, app = _audit_app(tmp_path)
-    lines = [_record("session.restore", 1000.0, transformations=i) for i in range(512)]
-    lines += [line for i in range(512, 522) for line in (_record("session.restore", i), "bad")]
+    lines = [_record("session.restore", 1000.0, transformations=i) for i in range(30_000)]
+    lines += [line for i in range(10) for line in (_record("session.restore", i), "bad")]
     audit.write_text("\n".join(lines))
     expected = _full_audit_tail(audit)
-    parsed = []
+    parsed = 0
 
     def loads(line):
-        parsed.append(line.rstrip("\n"))
+        nonlocal parsed
+        parsed += 1
         return json.loads(line)
 
     monkeypatch.setattr(_audit, "json", SimpleNamespace(loads=loads))
     assert _audit_tail(app) == expected
-    assert parsed == [
-        *reversed(lines[246:256]),
-        *reversed(lines[502:512]),
-        *reversed(lines[512:]),
-    ]
+    assert 0 < parsed < len(lines) // 100
+
+
+def test_audit_tail_keeps_records_across_large_and_malformed_lines(tmp_path):
+    audit, app = _audit_app(tmp_path)
+    lines = [_record("session.restore", 1000.0, transformations=i) for i in range(12)]
+    lines.append(" " * 2_000_000 + _record("session.restore", 1000.0, transformations=12))
+    lines.append("x" * 2_000_000)
+    lines.append(_record("session.restore", 1000.0, transformations=13))
+    audit.write_text("\n".join(lines))
+    assert _audit_tail(app) == _full_audit_tail(audit)
 
 
 @pytest.mark.parametrize(
@@ -604,7 +611,7 @@ def test_audit_tail_reads_one_trail_when_the_recent_window_is_too_short(
         with open_path(path, *args, **kwargs) as fh:
             rotated = False
 
-            class RotatingTrail:
+            class RotatingTrail(IOBase):
                 seekable = fh.seekable
                 seek = fh.seek
 

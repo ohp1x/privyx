@@ -589,6 +589,55 @@ def test_json_report_keeps_plugin_messages_on_stderr(
     assert human.stderr == ""
 
 
+@pytest.mark.parametrize("args", [["detect", EMAIL], ["config", "lint"], ["config", "routes"]])
+def test_json_report_redirects_plugin_subprocess_output(tmp_path: Path, args: list[str]) -> None:
+    import subprocess
+    import sys
+
+    plugin = tmp_path / "demo.py"
+    plugin.write_text(
+        "import subprocess, sys\n"
+        "def setup(app):\n"
+        "    subprocess.run([sys.executable, '-c', \"print('plugin ready')\"], check=True)\n",
+        encoding="utf-8",
+    )
+    config = tmp_path / "config.yaml"
+    config.write_text(f"plugins:\n  enabled: true\n  paths: [{plugin.as_posix()}]\n")
+    result = subprocess.run(
+        [sys.executable, "-m", "privyx.cli.main", "-c", str(config), *args, "--json"],
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert isinstance(json.loads(result.stdout), dict)
+    assert result.stderr == "plugin ready\n"
+
+
+def test_json_report_restores_stdout_after_plugin_failure(
+    tmp_path: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    plugin = tmp_path / "demo.py"
+    plugin.write_text(
+        "import os\n"
+        "def setup(app):\n"
+        "    os.write(1, b'starting\\n')\n"
+        "    raise ValueError('setup failed')\n"
+    )
+    config = tmp_path / "config.yaml"
+    config.write_text(f"plugins:\n  enabled: true\n  paths: [{plugin.as_posix()}]\n")
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["-c", str(config), "detect", EMAIL, "--json"], standalone_mode=False)
+    assert exc.value.code == 1
+    os.write(1, b"restored\n")
+    print("after failure")
+    captured = capfd.readouterr()
+    assert captured.out == "restored\nafter failure\n"
+    assert "starting" in captured.err
+    assert "setup failed" in captured.err
+
+
 # --------------------------------------------------------------------------
 # inspect session
 

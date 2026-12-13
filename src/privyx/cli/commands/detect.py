@@ -5,11 +5,10 @@ from __future__ import annotations
 import asyncio
 import json
 import sys
-from contextlib import redirect_stdout
 
 import click
 
-from privyx.cli._options import json_option
+from privyx.cli._options import json_option, report_diagnostics
 
 
 @click.command()
@@ -76,7 +75,7 @@ async def _detect(text: str, policy: bool, transform: bool, explain: bool, as_js
     from privyx.app import Privyx
 
     if as_json:
-        with redirect_stdout(sys.stderr):
+        with report_diagnostics():
             spans = await Privyx().inspection.spans(text, policy=policy)
         findings = [
             {"start": span.start, "end": span.end, "category": span.entity} for span in spans
