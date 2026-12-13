@@ -1,9 +1,9 @@
-"""``app.config``: read, explain, change, check, and migrate the configuration (experimental).
+"""Read, explain, change, and check the configuration with the experimental ``app.config``.
 
-``privyx config`` calls it.  A change is written to a file Privyx manages,
+``privyx config`` calls it.  By default, ``set`` and ``unset`` write to
 ``settings.yaml`` in the scope's directory, which wins over the files written
-by hand there.  Those are written only when named, with ``--file`` or to
-``migrate --write``, and are kept as a backup first.
+by hand there.  Use ``--file`` to target a different file.  A file written by
+hand is backed up before the change.
 """
 
 from __future__ import annotations

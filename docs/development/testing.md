@@ -28,7 +28,7 @@ boundary splits.
 
 ## Detection corpus
 
-`tests/unit/privacy/corpus/` holds text an agent typically reads: a `.env`, a
+`tests/unit/detectors/corpus/` holds text an agent typically reads: a `.env`, a
 compose file, Python and TSX code, `git log`, server logs, a README, a shell
 session, Kubernetes rollout manifests, Terraform plans, and support incidents. Every value that should be masked is labeled in place as
 `⟦TYPE:value⟧`, and every value is fake. `test_detection_eval.py` scans the
@@ -89,7 +89,7 @@ make bench-requests BENCH_ARGS='--iterations 30 --output /tmp/privyx-after.json'
 ```
 
 It sends two deterministic synthetic Anthropic Messages workloads through
-`TransparentProxy.handle`: a long conversation and coding-agent tool turns made
+`Pipeline.handle`: a long conversation and coding-agent tool turns made
 from the labeled detection corpus. `--size-kb 400` targets about 400 KiB of
 content; JSON framing and escaping increase the wire size, recorded as
 `body_bytes`. The mock upstream echoes masked text, and each request must
