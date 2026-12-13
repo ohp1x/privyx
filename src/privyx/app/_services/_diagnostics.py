@@ -112,10 +112,9 @@ def _check_plugins(settings: Settings, app: Privyx) -> tuple[bool, str]:
         return (True, "no plugin paths configured")
 
     load_plugins(settings, app)  # raises ConfigError on a bad path/module/collision
-    registries = app._registries
     families = {
-        kind: [name for name in registries[kind].names() if not registries[kind].is_builtin(name)]
-        for kind in ("detector", "operator", "policy", "provider", "anchor", "vault")
+        kind: [name for name in registry.names() if not registry.is_builtin(name)]
+        for kind, registry in sorted(app._registries.items())
     }
     total = sum(len(names) for names in families.values())
     if not total:
