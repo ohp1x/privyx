@@ -353,7 +353,6 @@ def _count(n: int, noun: str) -> str:
 def routes(as_json: bool) -> None:
     """Show which request paths are masked, and with which wire schema."""
     from privyx.app import Privyx
-    from privyx.app._serve import route_strip_prefix
     from privyx.core import PrivyxError
     from privyx.security import redact
 
@@ -361,9 +360,12 @@ def routes(as_json: bool) -> None:
         with report_diagnostics() if as_json else nullcontext():
             app = Privyx()
             found = app.config.routes()
-            prefix = route_strip_prefix(app.settings)
+            mapping = app.settings.provider.path_mapping
     except PrivyxError as exc:
         fail(exc)
+    prefix = (
+        mapping.strip_prefix if found.mode == "transparent" and mapping.mode == "prefix" else ""
+    )
     if as_json:
         report = {
             "mode": found.mode,

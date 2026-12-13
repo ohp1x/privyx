@@ -438,7 +438,7 @@ def _check_streaming(settings: Settings, app: Privyx) -> tuple[bool, str]:
 
 def _check_routes(settings: Settings, app: Privyx) -> tuple[bool, str]:
     """Describe effective masking coverage and expose unmasked forwarding."""
-    from privyx.app._serve import masked_routes, route_strip_prefix
+    from privyx.app._serve import masked_routes
     from privyx.config.schema import ProxyConfig
     from privyx.dialects import Dialect
 
@@ -455,10 +455,11 @@ def _check_routes(settings: Settings, app: Privyx) -> tuple[bool, str]:
     if invalid:
         return False, "invalid path or unsupported schema in proxy.routes: " + ", ".join(invalid)
 
+    mapping = settings.provider.path_mapping
     prefix_note = ""
-    if prefix := route_strip_prefix(settings):
+    if proxy.mode == "transparent" and mapping.mode == "prefix" and mapping.strip_prefix:
         prefix_note = (
-            f"Requests outside prefix {prefix!r} return 404 before route matching. "
+            f"Requests outside prefix {mapping.strip_prefix!r} return 404 before route matching. "
             "Routes and the action for unlisted paths apply only within the prefix. "
         )
     if proxy.mode == "gateway":
