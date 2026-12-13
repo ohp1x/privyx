@@ -155,6 +155,13 @@ DEFAULT_PATTERNS: dict[str, str] = {
     **catalog.CHECKED_PATTERNS,
 }
 
+#: Match the original regex text so replacing a default does not inherit its
+#: literal requirement. Adjusting word boundaries preserves these literals.
+_REQUIRED_LITERALS = {
+    ("JWT", DEFAULT_PATTERNS["JWT"]): "eyJ",
+    ("URL_CREDENTIAL", URL_CREDENTIAL_PATTERN): "://",
+}
+
 #: Built-in entities a detector turns on with ``enable``.
 OPTIONAL_PATTERNS: dict[str, str] = dict(catalog.OPTIONAL_PATTERNS)
 
@@ -576,7 +583,8 @@ def _checked_matches(
 
 
 def _detect(
-    compiled: list[tuple[str, re.Pattern[str], Check | None, frozenset[str] | None]], text: str
+    compiled: list[tuple[str, re.Pattern[str], Check | None, frozenset[str] | None, str | None]],
+    text: str,
 ) -> Detection:
     """Run each entity's regex over ``text``.
 
@@ -590,7 +598,9 @@ def _detect(
     detection = Detection()
     more: list[re.Match[str]] = []
     more_context: frozenset[str] | None = None
-    for entity, pattern, check, context in compiled:
+    for entity, pattern, check, context, required_literal in compiled:
+        if required_literal is not None and required_literal not in text:
+            continue
         has_value = "value" in pattern.groupindex
         matches: Iterable[re.Match[str]]
         if check is not None and entity == "SECRET" and pattern.pattern == SECRET_PATTERN:

@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+
+- **Detection:** speed up scans of new text by skipping the built-in JWT and URL credential patterns when their required markers are absent
+
 ## [0.4.0] - 2026-12-13
 
 ### Removed
