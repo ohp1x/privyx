@@ -39,6 +39,7 @@ async def main() -> None:
             },
             policy={"type": "strict", "allowed": ["EMAIL"]},
             operator={"type": "pseudonym"},
+            token={"format": "<{namespace}_{type}_{id}>"},
             vault={"type": "memory"},
             anchor={"secret": ""},
         )

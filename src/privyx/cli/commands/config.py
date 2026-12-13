@@ -358,19 +358,32 @@ def routes(as_json: bool) -> None:
 
     try:
         with report_diagnostics() if as_json else nullcontext():
-            found = Privyx().config.routes()
+            app = Privyx()
+            found = app.config.routes()
+            mapping = app.settings.provider.path_mapping
     except PrivyxError as exc:
         fail(exc)
+    prefix = (
+        mapping.strip_prefix if found.mode == "transparent" and mapping.mode == "prefix" else ""
+    )
     if as_json:
         report = {
             "mode": found.mode,
             "routes": [{"path": path, "dialect": kind} for path, kind in found.routes.items()],
             "other": found.other_action,
         }
+        if prefix:
+            report["strip_prefix"] = prefix
         click.echo(json.dumps(report, indent=2))
         return
     click.echo(f"Mode: {found.mode}  Upstream: {redact(found.upstream, 'url')}")
     click.echo("")
+    if prefix:
+        click.echo(
+            f"Requests outside prefix {prefix!r} return 404 before route matching. "
+            "Routes and the action for other paths apply only within the prefix."
+        )
+        click.echo("")
     width = max(len("PATH"), *(len(p) for p in found.routes)) if found.routes else len("PATH")
     click.echo(f"{'PATH':<{width}}  SCHEMA")
     for route, kind in found.routes.items():
