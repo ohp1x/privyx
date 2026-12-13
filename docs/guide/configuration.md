@@ -629,7 +629,7 @@ inline provider mapping uses its own key.
 | Key | Default | Description |
 |---|---|---|
 | `mode` | `transparent` | `transparent` forwards every path to the upstream origin; `gateway` serves Privyx's own endpoints and posts to one fixed URL. Same as `--transparent` / `--gateway`. |
-| `routes` | twenty-seven paths | Path → wire schema (`openai`, `anthropic`, `responses`, `embeddings`, `gemini`, `ollama`) for the requests Privyx masks; a `*` matches any characters except `/`. A map given here replaces the default one. See [Routes](proxy.md#routes). |
+| `routes` | twenty-seven paths | Maps each masked request path to a built-in dialect (`openai`, `anthropic`, `responses`, `embeddings`, `gemini`, `ollama`) or one registered by a configured plugin. A `*` matches any characters except `/`. A map given here replaces the default one. See [Routes](proxy.md#routes). |
 | `passthrough_unknown` | `true` | Forward paths not in `routes` unchanged. `false` answers them with `403` instead; enabled by the shipped `configs/strict.yaml`. `doctor` reports route coverage and warns on passthrough. |
 | `dlp_check` | `true` | Mask every copy of a value a request masked wherever it stands in text Privyx masks. Then, before the request goes out, look for every value it masked anywhere else in it (fields that are not masked, URLs, headers other than the credential). One found answers `422` and the request is not forwarded. Only exact signed thinking remembered from an upstream response is reinstated after the check. See [Leak check](masking.md#leak-check). |
 | `tap` | `false` | Record each masked exchange before and after masking, for `privyx audit watch`. The files hold original values. See [Session tap](../observability/tap.md). |
@@ -663,8 +663,9 @@ client  → http://localhost:8000/v1/chat/completions
 Privyx  → https://router.example.com/api/v1/chat/completions  (masked)
 ```
 
-- Masking still picks its [route](proxy.md#routes) from the request path, before
-  the prefix is removed.
+- With a nonempty `strip_prefix`, Privyx checks the prefix before matching a
+  [route](proxy.md#routes) or applying `passthrough_unknown`. It matches routes
+  against the original request path.
 - `strip_prefix` is removed only at a segment boundary: `/v1` takes
   `/v1/models`, not `/v10/models`. Empty removes nothing.
 - A request outside `strip_prefix`, or one with a `.` or `..` segment, a

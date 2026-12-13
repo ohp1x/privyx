@@ -136,6 +136,40 @@ def test_doctor_redacts_url_credentials(tmp_path: Path) -> None:
         assert credential not in result.output
 
 
+@pytest.mark.parametrize("passthrough", [False, True])
+@pytest.mark.parametrize("empty_routes", [False, True])
+def test_doctor_explains_strip_prefix_in_routes_check(
+    tmp_path: Path, passthrough: bool, empty_routes: bool
+) -> None:
+    config = tmp_path / "config.yaml"
+    config.write_text(
+        "provider:\n"
+        "  base_url: https://router.example.com/api\n"
+        "  path_mapping: {mode: prefix, strip_prefix: /v1}\n"
+        f"proxy:\n  passthrough_unknown: {str(passthrough).lower()}\n"
+        + ("  routes: {}\n" if empty_routes else ""),
+        encoding="utf-8",
+    )
+    runner = CliRunner()
+    args = ["-c", str(config), "doctor"]
+
+    result = runner.invoke(cli, [*args, "--json"])
+    shown = runner.invoke(cli, args)
+
+    assert result.exit_code == shown.exit_code == int(empty_routes), (result.output, shown.output)
+    check = next(item for item in json.loads(result.stdout) if item["name"] == "routes")
+    assert check["ok"] is not empty_routes
+    message = check["message"]
+    assert f"{'✗' if empty_routes else '✓'} routes: {message}" in shown.stdout
+    assert "outside prefix '/v1' return 404 before route matching" in message
+    assert "Routes and the action for unlisted paths apply only within the prefix" in message
+    if empty_routes:
+        assert "no masking routes configured" in message
+    else:
+        assert "/api/chat (ollama)" in message
+    assert ("WITHOUT body masking" if passthrough else "blocked (403)") in message
+
+
 def _sessions(db: Path) -> list[tuple[str, str, float]]:
     with sqlite3.connect(db) as connection:
         return connection.execute("SELECT * FROM sessions ORDER BY session_id").fetchall()
