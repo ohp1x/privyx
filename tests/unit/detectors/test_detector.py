@@ -237,9 +237,9 @@ def test_own_pattern_for_a_builtin_entity_is_used_as_written() -> None:
     assert [s.text for s in detection.spans] == ["1234567812345678"]
 
 
-@pytest.mark.parametrize("entity", ["JWT", "URL_CREDENTIAL"])
+@pytest.mark.parametrize("entity", ["JWT", "URL_CREDENTIAL", "API_KEY"])
 @pytest.mark.parametrize("source", ["pattern", "terms", "merged"])
-def test_custom_matches_do_not_require_the_builtin_literal(entity: str, source: str) -> None:
+def test_custom_matches_do_not_require_builtin_markers(entity: str, source: str) -> None:
     keyword = "canary"
     pattern = DEFAULT_PATTERNS[entity] if source == "merged" else r"canary"
     detector = RegexDetector(
@@ -253,7 +253,7 @@ def test_custom_matches_do_not_require_the_builtin_literal(entity: str, source: 
     assert detection.merged(text).spans == expected
 
 
-@pytest.mark.parametrize("entity", ["JWT", "URL_CREDENTIAL"])
+@pytest.mark.parametrize("entity", ["JWT", "URL_CREDENTIAL", "API_KEY"])
 def test_replacing_a_default_pattern_preserves_matches(
     monkeypatch: pytest.MonkeyPatch, entity: str
 ) -> None:
