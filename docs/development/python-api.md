@@ -48,7 +48,7 @@ Each service is an attribute of the app, and experimental like it.
 | `app.masking` | `detect`, `mask`, `unmask`, and `mask_document` |
 | `app.sessions` | The vault's sessions: `list`, `get`, `find_token`, `export`, `prune` |
 | `app.features` | `list`, `get`, and `enable` or `disable` in this process, unsaved |
-| `app.config` | Read, explain, change, validate, and `migrate` the configuration |
+| `app.config` | Read, explain, change, and validate the configuration |
 | `app.audit` | The audit trail and the tap: `totals`, `records`, `tap_files` |
 | `app.plugins` | `list`: what the config loads, and the packages installed |
 | `app.agents` | The agents `privyx run` launches |

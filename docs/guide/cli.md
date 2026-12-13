@@ -632,8 +632,9 @@ Privyx Doctor
 ```
 ## `privyx config`
 
-Show, change, check, and migrate the configuration. Without a command it
-prints a summary of the settings in use.
+Show, change, and check the configuration. Without a command it prints a
+summary of the settings in use. To migrate an older config, use Privyx 0.3.5
+as shown in [Upgrading](upgrading.md#from-02-or-03-to-04).
 
 ```bash
 privyx config                    # a summary

@@ -399,7 +399,7 @@ class Privyx:
 
     @cached_property
     def config(self) -> Config:
-        """The configuration: read, explain, change, check, migrate (experimental)."""
+        """The configuration: read, explain, change, check (experimental)."""
         from privyx.app._services._config import Config
 
         return Config(self)
