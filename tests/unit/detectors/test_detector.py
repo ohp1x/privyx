@@ -8,10 +8,9 @@ import time
 import pytest
 
 from privyx.app._build import build_detector
-from privyx.core import ConfigError, Context
-from privyx.detectors import RegexDetector
+from privyx.core import ConfigError, Context, Span
+from privyx.detectors import DEFAULT_PATTERNS, RegexDetector
 from privyx.detectors._pattern import (
-    DEFAULT_PATTERNS,
     OPTIONAL_PATTERNS,
     UNDERSCORE_SPLIT,
     split_underscore,
@@ -236,6 +235,68 @@ def test_own_pattern_for_a_builtin_entity_is_used_as_written() -> None:
     )
     detection = detector.detect_sync("id 1234567812345678", Context())
     assert [s.text for s in detection.spans] == ["1234567812345678"]
+
+
+@pytest.mark.parametrize("entity", ["JWT", "URL_CREDENTIAL"])
+@pytest.mark.parametrize("source", ["pattern", "terms", "merged"])
+def test_custom_matches_do_not_require_the_builtin_literal(entity: str, source: str) -> None:
+    keyword = "canary"
+    pattern = DEFAULT_PATTERNS[entity] if source == "merged" else r"canary"
+    detector = RegexDetector(
+        patterns={entity: pattern} if source != "terms" else {},
+        terms={entity: [keyword]} if source != "pattern" else {},
+    )
+    text = f"found {keyword}"
+    expected = [Span(6, len(text), entity, keyword)]
+    detection = detector.detect_sync(text, Context())
+    assert detection.spans == expected
+    assert detection.merged(text).spans == expected
+
+
+@pytest.mark.parametrize("entity", ["JWT", "URL_CREDENTIAL"])
+def test_replacing_a_default_pattern_preserves_matches(
+    monkeypatch: pytest.MonkeyPatch, entity: str
+) -> None:
+    monkeypatch.setitem(DEFAULT_PATTERNS, entity, r"canary")
+    text = "found canary"
+    detection = RegexDetector().detect_sync(text, Context())
+    expected = [Span(6, len(text), entity, "canary")]
+    assert detection.spans == expected
+    assert detection.merged(text).spans == expected
+
+
+@pytest.mark.parametrize("underscore", [False, True])
+def test_builtin_jwt_keeps_its_configured_word_boundary(underscore: bool) -> None:
+    jwt = "eyJ" + "abcdefgh.eyJijklmnop.signature"
+    text = f"x_{jwt} {jwt}"
+    detector = RegexDetector(underscore_separates_words=underscore)
+    detection = detector.detect_sync(text, Context())
+    expected = [Span(len(jwt) + 3, len(text), "JWT", jwt)]
+    if underscore:
+        expected.insert(0, Span(2, len(jwt) + 2, "JWT", jwt))
+    assert detection.spans == expected
+    assert detection.merged(text).spans == expected
+
+
+@pytest.mark.parametrize(
+    ("option", "text", "entity", "value"),
+    [
+        ("decode", '"ey" + "Jabcdefgh.ey" + "Jijklmnop.signature"', "JWT", None),
+        ("decode", "https%3A%2F%2Falice%3Acan%61ry%40db.example", "URL_CREDENTIAL", "can%61ry"),
+        ("normalize", "ｅｙＪabcdefgh.ｅｙＪijklmnop.signature", "JWT", None),
+        ("normalize", "https：／／alice:canary@db.example", "URL_CREDENTIAL", "canary"),
+    ],
+)
+def test_builtin_matches_with_literals_found_after_transform(
+    option: str, text: str, entity: str, value: str | None
+) -> None:
+    value = value or text
+    start = text.index(value)
+    detector = RegexDetector(**{option: True})
+    detection = detector.detect_sync(text, Context())
+    assert [span for span in detection.spans if span.entity_type == entity] == [
+        Span(start, start + len(value), entity, value)
+    ]
 
 
 @pytest.mark.parametrize(

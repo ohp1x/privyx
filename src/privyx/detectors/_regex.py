@@ -14,6 +14,7 @@ from privyx.detectors import _normalize as normalize
 from privyx.detectors._base import Detector
 from privyx.detectors._pattern import (
     _CHECKS,
+    _REQUIRED_LITERALS,
     UNDERSCORE_SPLIT,
     _builtin,
     _builtins,
@@ -87,6 +88,7 @@ class RegexDetector(Detector):
         self._compiled = []
         for entity, raw in combined.items():
             builtin = _builtin(entity, raw)
+            required_literal = _REQUIRED_LITERALS.get((entity, raw)) if builtin else None
             if settings["underscore"] and builtin and entity in UNDERSCORE_SPLIT:
                 raw = split_underscore(raw)
             pattern = re.compile(raw)
@@ -97,6 +99,7 @@ class RegexDetector(Detector):
                     pattern,
                     _check_for(entity, pattern, checks, builtin),
                     words.get(entity, default),
+                    required_literal,
                 )
             )
 
