@@ -18,6 +18,29 @@ turns that off: what you see then comes from the plugin.
 **You need:** Privyx [installed](../guide/installation.md) and some Python.
 **Time:** twenty minutes.
 
+## Start with a scaffold
+
+Generate a working detector and run its conformance tests with `pytest`
+installed in the same Python environment as Privyx.
+
+```bash
+privyx plugin new detector --name acme_id
+cd acme_id
+python -m pytest
+privyx -c privyx.yaml plugin list
+privyx -c privyx.yaml detect "Order DEMO-1234"
+privyx -c privyx.yaml detect "Order DEMO-123"
+```
+
+The list includes `acme_id`. The first detection reports `DEMO-1234` as
+`ACME_ID`. The incomplete ID in the second command produces no finding.
+
+Edit `detector.py` and update the synthetic samples in `test_detector.py`
+as you develop your detector. The generated config points `plugins.paths`
+at `./detector.py` so the loader only imports that file. Keep the commands
+that use this config in the generated directory, where that relative path
+resolves.
+
 ## 1. What a detector is
 
 A detector is a class with one method. It receives a text and returns the

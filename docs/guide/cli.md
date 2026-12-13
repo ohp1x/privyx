@@ -1161,10 +1161,11 @@ the key, the command says so and that its value is used.
 
 ```bash
 privyx plugin list [--json]
+privyx plugin new detector --name NAME
 ```
 
-`list` prints the plugins the config loads (`plugins.modules`), what each adds
-(detectors, operators, features, and so on, with the component each one
+`list` prints the plugins the config loads (`plugins.paths` and `plugins.modules`),
+what each adds (detectors, operators, features, and so on, with the component each one
 `extends`), and the plugins installed in the environment. An installed package
 is found through its `privyx.plugins` entry point and is never loaded unless
 the config names it, so it shows as `installed, not loaded`. `--json` writes
@@ -1174,3 +1175,14 @@ the config names it, so it shows as `installed, not loaded`. `--json` writes
 $ privyx plugin list
 plugins: none loaded
 ```
+
+`new detector` creates a directory named `NAME` in the current directory with
+`detector.py`, `privyx.yaml`, and `test_detector.py`. The sample config names the
+plugin file directly. The command works offline and leaves your active config
+untouched.
+
+Start `NAME` with a lowercase ASCII letter and use lowercase ASCII letters and
+digits. Single underscores can separate groups of letters and digits, as in
+`acme_id`. Built-in detector names and existing destinations are refused.
+To run the generated example, see the
+[detector plugin tutorial](../tutorials/detector-plugin.md#start-with-a-scaffold).

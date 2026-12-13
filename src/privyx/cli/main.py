@@ -53,7 +53,7 @@ COMMANDS: dict[str, tuple[str, str]] = {
         "privyx.cli.commands.features:features",
         "List the optional features, and switch them on or off.",
     ),
-    "plugin": ("privyx.cli.commands.plugin:plugin", "List the plugins loaded and installed."),
+    "plugin": ("privyx.cli.commands.plugin:plugin", "List or create plugins."),
 }
 
 
