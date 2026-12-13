@@ -2,9 +2,13 @@
 
 import json
 import os
+import random
 import signal
 import subprocess
 import sys
+from collections import deque
+from contextlib import contextmanager, suppress
+from io import StringIO, UnsupportedOperation
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -13,7 +17,7 @@ from click.testing import CliRunner
 
 from privyx import Privyx
 from privyx.cli.main import cli
-from privyx.mcp._serve import _handle, _respond, _tool_result
+from privyx.mcp._serve import _audit_tail, _handle, _respond, _tool_result
 
 
 def _resolved(root):
@@ -467,6 +471,154 @@ async def test_audit_tail_shows_the_latest_records_and_skips_other_lines(tmp_pat
     assert "\x1b[" not in text  # no terminal colors
     assert "ana@example.com" not in text
     assert "no ts" not in text
+
+
+def _audit_app(tmp_path):
+    audit = tmp_path / "audit.jsonl"
+    config = tmp_path / "config.yaml"
+    config.write_text(f"features:\n  audit:\n    path: {audit}\n")
+    return audit, Privyx(str(config))
+
+
+def _full_audit_tail(path):
+    from privyx.events import record_line
+
+    recent = deque(maxlen=10)
+    with path.open(encoding="utf-8", errors="replace") as fh:
+        for line in fh:
+            with suppress(Exception):
+                record = json.loads(line)
+                if isinstance(record, dict):
+                    recent.append(record_line(record))
+    if not recent:
+        return "No Privyx audit events yet."
+    return "The latest Privyx audit events, which never hold the masked values:\n\n" + "\n".join(
+        recent
+    )
+
+
+def test_audit_tail_matches_a_full_scan_of_mixed_logs(tmp_path):
+    audit, app = _audit_app(tmp_path)
+    rng = random.Random(42)
+    broken = [
+        b"",
+        b"not a record",
+        b"[1, 2]",
+        b"\xff",
+        b'{"event":"missing ts"}',
+        b'{"ts":1e999,"event":"unformattable ts"}',
+        b'{"ts":1000,"event":"unformattable request","request_id":[1]}',
+        b"[" * 2000 + b"]" * 2000,
+    ]
+    for i in range(200):
+        lines = []
+        for n in range(i // 2):
+            if rng.randrange(10) <= i % 10:
+                line = _record("session.restore", 2000.0 - n, transformations=n)
+                lines.append(line.encode())
+            else:
+                lines.append(rng.choice(broken))
+        # Include a valid record with raw UTF-8 and a bad byte, as well as partial final JSON.
+        if i % 3 == 1:
+            lines.append(b'{"ts":1000,"event":"session.restore","note":"caf\xc3\xa9 \xff"}')
+        elif i % 3 == 2:
+            lines.append(b'{"event":')
+        separator = (b"\n", b"\r\n", b"\r")[i % 3]
+        audit.write_bytes(separator.join(lines) + (separator if i % 2 else b""))
+        assert _audit_tail(app) == _full_audit_tail(audit), i
+
+
+def test_audit_tail_only_parses_the_recent_window_when_it_is_enough(tmp_path, monkeypatch):
+    from privyx.app._services import _audit
+
+    audit, app = _audit_app(tmp_path)
+    lines = [_record("session.restore", 1000.0, transformations=i) for i in range(50)]
+    lines += [line for i in range(50, 60) for line in (_record("session.restore", i), "bad")]
+    audit.write_text("\n".join(lines))
+    expected = _full_audit_tail(audit)
+    parsed = []
+
+    def loads(line):
+        parsed.append(line.rstrip("\n"))
+        return json.loads(line)
+
+    monkeypatch.setattr(_audit, "json", SimpleNamespace(loads=loads))
+    assert _audit_tail(app) == expected
+    assert parsed == lines[-20:]
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        pytest.param(
+            "replace",
+            marks=pytest.mark.skipif(
+                os.name == "nt", reason="Windows can block renaming open files"
+            ),
+        ),
+        pytest.param(
+            "unlink",
+            marks=pytest.mark.skipif(
+                os.name == "nt", reason="Windows can block deleting open files"
+            ),
+        ),
+        "nonseekable",
+    ],
+)
+def test_audit_tail_reads_one_trail_when_the_recent_window_is_too_short(
+    tmp_path, monkeypatch, change
+):
+    audit, app = _audit_app(tmp_path)
+    lines = [_record("session.restore", 1000.0, transformations=i) for i in range(12)]
+    content = "\n".join(lines + ["bad"] * 20)
+    audit.write_text(content)
+    expected = _full_audit_tail(audit)
+    open_path = Path.open
+    opened = 0
+
+    class NonSeekable(StringIO):
+        def seekable(self):
+            return False
+
+        def seek(self, *args):
+            raise UnsupportedOperation("seek")
+
+    @contextmanager
+    def open_trail(path, *args, **kwargs):
+        nonlocal opened
+        if path != audit:
+            with open_path(path, *args, **kwargs) as fh:
+                yield fh
+            return
+        opened += 1
+        if change == "nonseekable":
+            with NonSeekable(content) as fh:
+                yield fh
+            return
+        with open_path(path, *args, **kwargs) as fh:
+            rotated = False
+
+            class RotatingTrail:
+                seekable = fh.seekable
+                seek = fh.seek
+
+                def __iter__(self):
+                    nonlocal rotated
+                    yield from fh
+                    if not rotated:
+                        rotated = True
+                        if change == "unlink":
+                            audit.unlink()
+                        else:
+                            audit.rename(tmp_path / "audit.jsonl.1")
+                            with open_path(audit, "w") as replacement:
+                                replacement.write(_record("new.file", 2000.0))
+
+            yield RotatingTrail()
+
+    monkeypatch.setattr(Path, "open", open_trail)
+    assert _audit_tail(app) == expected
+    assert opened == 1
 
 
 @pytest.mark.asyncio

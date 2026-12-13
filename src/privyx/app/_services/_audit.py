@@ -9,7 +9,9 @@ from __future__ import annotations
 import json
 import os
 import time
-from collections.abc import Iterator
+from collections import deque
+from collections.abc import Iterable, Iterator
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -74,12 +76,39 @@ class Audit:
             OSError: If the trail cannot be read.
         """
         with self.path(file).open(encoding="utf-8", errors="replace") as fh:
-            for line in fh:
-                try:
-                    record = json.loads(line)
-                except (ValueError, RecursionError):
-                    record = None
-                yield record if isinstance(record, dict) else None
+            yield from _records(fh)
+
+    def _tail_lines(self, count: int) -> deque[str]:
+        """The latest displayable records of the active trail, in file order."""
+        from privyx.events import record_line
+
+        recent: deque[str] = deque(maxlen=count)
+
+        def collect(lines: Iterable[str]) -> None:
+            for record in _records(lines):
+                if record is not None:
+                    try:
+                        recent.append(record_line(record))
+                    except Exception:  # a record with fields the formatter cannot display
+                        continue
+
+        with (
+            suppress(FileNotFoundError),
+            self.path().open(encoding="utf-8", errors="replace") as fh,
+        ):
+            if fh.seekable():
+                window = 2 * count
+                tail: deque[str] = deque(maxlen=window)
+                with suppress(FileNotFoundError):
+                    tail.extend(fh)
+                collect(tail)
+                if len(recent) == count or len(tail) < window:
+                    return recent
+                # Rewind the open trail even if its path now points to a rotated file.
+                fh.seek(0)
+                recent.clear()
+            collect(fh)
+        return recent
 
     def conversation(self, native: str, file: Path | None = None) -> list[dict[str, Any]]:
         """The records of the requests of one agent conversation, in the trail's order.
@@ -120,3 +149,12 @@ class Audit:
         if session_id is not None:
             return [tap_file(directory, session_id)]
         return sorted(directory.glob("*.jsonl")) if directory.is_dir() else []
+
+
+def _records(lines: Iterable[str]) -> Iterator[dict[str, Any] | None]:
+    for line in lines:
+        try:
+            record = json.loads(line)
+        except (ValueError, RecursionError):
+            record = None
+        yield record if isinstance(record, dict) else None

@@ -12,6 +12,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **CLI:** `privyx config lint --json` reports counts for CI without exposing terms, spellings, or warning text
 - **CLI:** add `config routes --json` so scripts can compare effective masking routes and the action for unlisted paths without exposing the upstream URL
 
+### Changed
+
+- **MCP:** speed up the `audit-tail` prompt on large audit trails
+
 ### Fixed
 
 - **CLI:** `privyx config explain` shows the source of a group supplied by a single config file in both text and JSON
