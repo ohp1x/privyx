@@ -116,8 +116,11 @@ An agent that is kept from sending a secret may split or encode it. With
 - URL escapes: `ana%40example.com`.
 
 What it finds there masks the whole expression or blob, under the entity found
-inside (`API_KEY`, `EMAIL`). URL-escaped text is the exception: only the value
-itself is masked. Blobs over 64 KiB are not decoded, and a scan decodes at most
+inside (`API_KEY`, `EMAIL`). For URL-escaped text, Privyx decodes ASCII escapes
+in a single pass and masks only the value as written. This includes URL
+passwords when the pass reveals the URL separators. Restoring the password
+preserves its original escapes and the rest of the URL.
+Blobs over 64 KiB are not decoded, and a scan decodes at most
 1,000,000 characters in all, so the cost stays bounded; it is still extra work on
 every request, which is why it is off by default.
 

@@ -19,7 +19,7 @@ import re
 from collections.abc import Callable
 from itertools import chain
 
-from privyx.core import Detection
+from privyx.core import Detection, Span
 
 MAX_DEPTH = 2
 MAX_DECODED = 1_000_000
@@ -73,13 +73,21 @@ def _decoded(blob: str) -> str | None:
 
 
 def hidden(
-    text: str, detect: Callable[[str], Detection], depth: int = 0, budget: list[int] | None = None
+    text: str,
+    detect: Callable[[str], Detection],
+    depth: int = 0,
+    budget: list[int] | None = None,
+    *,
+    url_passwords: list[Span] | None = None,
 ) -> Detection:
     """Spans of ``text`` that hide what ``detect`` finds once joined or decoded.
 
     ``budget`` holds the characters left to decode, shared with the nested
     scans.  Each candidate is charged its length before it is decoded, and the
     scan stops once a candidate no longer fits.
+
+    If supplied, ``url_passwords`` receives built-in URL matches whose userinfo
+    or surrounding separators changed during percent decoding.
     """
     if budget is None:
         budget = [MAX_DECODED]
@@ -106,7 +114,7 @@ def hidden(
             if _ESCAPE.search(token[0]):
                 if not _charge(budget, len(token[0])):
                     return found
-                found.spans += _unescaped(token, detect).spans
+                found.spans += _unescaped(token, detect, url_passwords).spans
     return found
 
 
@@ -119,11 +127,15 @@ def _charge(budget: list[int], cost: int) -> bool:
     return True
 
 
-def _unescaped(token: re.Match[str], detect: Callable[[str], Detection]) -> Detection:
+def _unescaped(
+    token: re.Match[str],
+    detect: Callable[[str], Detection],
+    url_passwords: list[Span] | None,
+) -> Detection:
     """What ``detect`` finds in ``token`` with its ASCII ``%XX`` escapes decoded.
 
-    Only spans that cross an escape are kept, mapped back to the escaped text;
-    the others the detector already found in ``token`` as written.
+    Keep spans that cross an escape. Report URL passwords separately so the
+    caller can also check matches revealed by escapes outside the password.
     """
     chars: list[str] = []
     starts: list[int] = []
@@ -140,8 +152,18 @@ def _unescaped(token: re.Match[str], detect: Callable[[str], Detection]) -> Dete
     found = Detection()
     if len(chars) == len(raw):
         return found
-    for span in detect("".join(chars)).spans:
+    decoded = "".join(chars)
+    for span in detect(decoded).spans:
         start, end = starts[span.start], ends[span.end - 1]
-        if end - start != span.end - span.start:
+        if end - start != span.length:
             found.add(start, end, span.entity_type, token.string[start:end])
+        if url_passwords is not None and span.entity_type == "URL_CREDENTIAL":
+            # The built-in allows up to 256 characters before the userinfo colon.
+            scheme_sep = decoded.rfind("://", max(0, span.start - 260), span.start)
+            userinfo = decoded[scheme_sep + 3 : span.end]
+            # Include the @ after the password when checking for URL escapes.
+            source_width = ends[span.end] - starts[scheme_sep]
+            decoded_width = span.end + 1 - scheme_sep
+            if source_width != decoded_width and "?" not in userinfo and "#" not in userinfo:
+                url_passwords.append(Span(start, end, span.entity_type, token.string[start:end]))
     return found
