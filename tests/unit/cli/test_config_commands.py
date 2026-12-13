@@ -480,19 +480,34 @@ def test_routes_shows_what_the_proxy_serves(runner: CliRunner, tmp_path: Path) -
 
 
 @pytest.mark.parametrize(
-    ("mode", "passthrough_unknown", "other"),
-    [("transparent", True, "forward"), ("transparent", False, "403"), ("gateway", True, "404")],
+    ("mode", "strip_prefix", "passthrough_unknown", "other"),
+    [
+        ("transparent", None, True, "forward"),
+        ("transparent", None, False, "403"),
+        ("gateway", None, True, "404"),
+        ("transparent", "", True, "forward"),
+        ("transparent", "/v1/", True, "forward"),
+        ("transparent", "/v1/", False, "403"),
+    ],
 )
 def test_routes_writes_effective_routes_as_json(
-    runner: CliRunner, tmp_path: Path, mode: str, passthrough_unknown: bool, other: str
+    runner: CliRunner,
+    tmp_path: Path,
+    mode: str,
+    strip_prefix: str | None,
+    passthrough_unknown: bool,
+    other: str,
 ) -> None:
     from privyx.app import Privyx
 
+    provider: dict[str, Any] = {"type": "generic", "base_url": "https://llm.example.com/api"}
+    if strip_prefix is not None:
+        provider["path_mapping"] = {"mode": "prefix", "strip_prefix": strip_prefix}
     config = tmp_path / "config.yaml"
     config.write_text(
         yaml.safe_dump(
             {
-                "provider": {"type": "generic", "base_url": "https://llm.example.com"},
+                "provider": provider,
                 "proxy": {"mode": mode, "passthrough_unknown": passthrough_unknown},
             }
         ),
@@ -519,6 +534,7 @@ def test_routes_writes_effective_routes_as_json(
         "mode": mode,
         "routes": [{"path": path, "dialect": kind} for path, kind in expected.routes.items()],
         "other": other,
+        **({"strip_prefix": "/v1"} if strip_prefix else {}),
     }
 
 

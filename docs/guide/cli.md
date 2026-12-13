@@ -591,6 +591,9 @@ reads that file, or checks that it can be created, without creating it. The `rou
 and the disposition of unlisted paths. Passthrough prints a warning; invalid
 routes fail. Exits with a non-zero status if any check fails. `--json` writes
 the checks as a JSON list instead, each with its `name`, `ok`, and `message`.
+In transparent mode with a nonempty `strip_prefix`, the routes check explains
+that paths outside the prefix return `404` before route matching or the action
+for unlisted paths.
 
 The `plugins` check counts the registered non-built-in components and lists
 their names by kind, matching the component inventory in [`privyx plugin list`](#privyx-plugin).
@@ -757,6 +760,15 @@ PATH                                    SCHEMA
 ...
 Other paths: forwarded unchanged, without masking
 ```
+
+In transparent mode with a nonempty
+[`provider.path_mapping.strip_prefix`](configuration.md#upstream-with-a-path),
+the report shows the required prefix. Privyx returns `404` for paths outside
+that prefix before matching routes, even when the table lists the path or
+passthrough is enabled. For example, `/v1` and `/v1/models` are within the
+prefix `/v1`. `/v10/models` is outside it. Route matching uses the original
+request path. When the prefix restriction is active, the JSON includes
+`strip_prefix` and `other` applies only to unlisted paths within that prefix.
 
 Use `--json` to compare effective masking routes in scripts. It writes one
 object with the proxy `mode`, an ordered list of `path` and `dialect` pairs

@@ -150,6 +150,84 @@ async def test_prefix_refuses_encoded_separator() -> None:
     assert not seen
 
 
+@pytest.mark.parametrize("passthrough", [False, True])
+async def test_route_report_agrees_with_prefix_validation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, passthrough: bool
+) -> None:
+    plugin = tmp_path / "example.py"
+    plugin.write_text(
+        "from privyx.dialects import OpenAIDialect\n\n"
+        "class RouterChat(OpenAIDialect):\n"
+        "    name = 'router-chat'\n"
+        "    default_routes = ('/v1/*/chat',)\n\n"
+        "def setup(app):\n"
+        "    app.add(RouterChat)\n",
+        encoding="utf-8",
+    )
+    config = tmp_path / "routes.yaml"
+    config.write_text(
+        f"plugins: {{paths: [{plugin}]}}\n"
+        f"provider:\n  base_url: {ROUTER}\n"
+        "  path_mapping: {mode: prefix, strip_prefix: /v1}\n"
+        f"proxy:\n  passthrough_unknown: {str(passthrough).lower()}\n"
+        "features: {audit: false}\n"
+        'anchor: {secret: ""}\n',
+        encoding="utf-8",
+    )
+    seen: list[httpx.Request] = []
+
+    def upstream(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json={})
+
+    monkeypatch.setattr(
+        "privyx.proxy._pipeline.upstream_client",
+        lambda **_: httpx.AsyncClient(transport=httpx.MockTransport(upstream)),
+    )
+    app = Privyx(config=config).asgi()
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://privyx"
+        ) as client,
+    ):
+        for path in ("/api/chat", "/other", "/v10/unlisted"):
+            assert (await client.post(path, json=_chat())).status_code == 404
+        assert not seen
+        assert (await client.post("/v1/model/chat", json=_chat())).status_code == 200
+        assert str(seen[0].url) == ROUTER + "/model/chat"
+        assert EMAIL.encode() not in seen[0].content
+        for path in ("/v1", "/v1/unlisted"):
+            assert (await client.post(path, json=_chat())).status_code == (
+                200 if passthrough else 403
+            )
+    assert [str(request.url) for request in seen[1:]] == (
+        [ROUTER, ROUTER + "/unlisted"] if passthrough else []
+    )
+    assert all(EMAIL.encode() in request.content for request in seen[1:])
+
+    runner = CliRunner()
+    args = ["-c", str(config), "config", "routes"]
+    result = runner.invoke(cli, args)
+    assert result.exit_code == 0, result.output
+    assert "outside prefix '/v1' return 404 before route matching" in result.stdout
+    assert "Routes and the action for other paths apply only within the prefix" in result.stdout
+    rows = [line.split() for line in result.stdout.splitlines()]
+    assert ["/api/chat", "ollama"] in rows
+    assert ["/v1/*/chat", "router-chat"] in rows
+    assert (
+        "Other paths: forwarded unchanged" if passthrough else "Other paths: refused with 403"
+    ) in result.stdout
+
+    structured = runner.invoke(cli, [*args, "--json"])
+    assert structured.exit_code == 0, structured.output
+    assert structured.stderr == ""
+    report = json.loads(structured.stdout)
+    assert report["strip_prefix"] == "/v1"
+    assert report["other"] == ("forward" if passthrough else "403")
+    assert report["routes"][-1] == {"path": "/v1/*/chat", "dialect": "router-chat"}
+
+
 TOKEN = "run-secret"
 BASES = {
     "openai": "https://router.example.com/api/v1",
