@@ -12,6 +12,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Examples:** use `AsyncOpenAI` with Privyx in the same process to restore ordinary and streamed replies from a mock provider
 - **Masking:** an offline evaluation measures name and postal address coverage before and after policy selection, upstream visibility, and exact reply restoration
 - **Examples:** stream restored Chat Completions with `AsyncOpenAI` without opening a listening socket
+- **CLI:** `privyx plugin new detector` creates a working detector plugin with a sample config and a runnable conformance test
 
 ### Fixed
 

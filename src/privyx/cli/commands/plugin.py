@@ -1,9 +1,13 @@
-"""`privyx plugin` — the plugins the config loads, and the ones installed."""
+"""`privyx plugin` — inspect and create plugins."""
 
 from __future__ import annotations
 
 import json
+import re
 import sys
+from contextlib import ExitStack
+from pathlib import Path
+from string import Template
 
 import click
 
@@ -12,7 +16,7 @@ from privyx.cli._options import json_option
 
 @click.group()
 def plugin() -> None:
-    """List the plugins loaded and installed."""
+    """List or create plugins."""
 
 
 @plugin.command("list")
@@ -44,3 +48,95 @@ def list_plugins(as_json: bool) -> None:
     for name, value in found.installed:
         if not any(value.split(":")[0] == loaded_name for _, loaded_name in found.loaded):
             click.echo(f"installed, not loaded: {name} ({value})")
+
+
+@plugin.group("new")
+def new() -> None:
+    """Create a starter plugin."""
+
+
+@new.command("detector")
+@click.option(
+    "--name",
+    required=True,
+    help="Name for the detector and its directory, using lowercase words joined by underscores.",
+)
+def new_detector(name: str) -> None:
+    """Create a detector plugin, a sample config, and a runnable test."""
+    from privyx.app import Privyx
+    from privyx.detectors import Detector
+
+    if re.fullmatch(r"[a-z][a-z0-9]*(?:_[a-z0-9]+)*", name) is None:
+        raise click.BadParameter(
+            "must start with a lowercase ASCII letter and use only lowercase ASCII letters "
+            "and digits, with single underscores as separators",
+            param_hint="--name",
+        )
+    if Privyx().registry(Detector).is_builtin(name):
+        raise click.BadParameter(f"{name!r} is a built-in detector", param_hint="--name")
+
+    destination = Path(name)
+    files = {
+        "detector.py": _DETECTOR.substitute(name=name, entity=name.upper()),
+        "privyx.yaml": f"plugins:\n  paths: [./detector.py]\n\ndetectors:\n  {name!r}: {{}}\n",
+        "test_detector.py": _DETECTOR_TEST,
+    }
+    try:
+        destination.mkdir()
+    except FileExistsError as exc:
+        raise click.ClickException(f"{destination} already exists") from exc
+    except OSError as exc:
+        raise click.ClickException(f"could not create {destination}: {exc.strerror}") from exc
+
+    try:
+        with ExitStack() as cleanup:
+            cleanup.callback(destination.rmdir)
+            for filename, content in files.items():
+                path = destination / filename
+                with path.open("x", encoding="utf-8") as file:
+                    cleanup.callback(path.unlink)
+                    file.write(content)
+            cleanup.pop_all()
+    except OSError as exc:
+        raise click.ClickException(f"could not write {destination}: {exc}") from exc
+
+    click.echo(f"Created detector plugin in {destination}/")
+
+
+_DETECTOR = Template(r"""import re
+
+from privyx import Privyx
+from privyx.core import Context, Detection
+from privyx.detectors import Detector
+
+# Replace this pattern with the format your detector should recognize.
+_PATTERN = re.compile(r"\bDEMO-[0-9]{4}\b")
+
+
+class SampleDetector(Detector):
+    name = "$name"
+
+    def detect_sync(self, text: str, context: Context) -> Detection:
+        result = Detection()
+        for match in _PATTERN.finditer(text):
+            result.add(match.start(), match.end(), "$entity", match.group())
+        return result
+
+
+def setup(app: Privyx) -> None:
+    app.add(SampleDetector)
+""")
+
+_DETECTOR_TEST = """from detector import SampleDetector
+
+from privyx.core import Context
+from privyx.testing import DetectorSuite
+
+
+class TestSampleDetector(DetectorSuite):
+    component = SampleDetector
+    samples = {"Order DEMO-1234": ["DEMO-1234"]}
+
+    def test_incomplete_id_is_ignored(self) -> None:
+        assert not self.create().detect_sync("Order DEMO-123", Context()).spans
+"""
