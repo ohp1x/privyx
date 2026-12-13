@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - **Detection:** a synthetic English and Indonesian evaluation compares name and postal address detection with built-in regex and optional Presidio
 - **Examples:** use `AsyncOpenAI` with Privyx in the same process to restore ordinary and streamed replies from a mock provider
+- **Masking:** an offline evaluation measures name and postal address coverage before and after policy selection, upstream visibility, and exact reply restoration
 - **Examples:** stream restored Chat Completions with `AsyncOpenAI` without opening a listening socket
 
 ### Fixed
