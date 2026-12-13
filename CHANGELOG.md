@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - **CLI:** `config routes` rejects unregistered dialects in transparent mode
 - **CLI:** `config routes` and `doctor` explain when a transparent path prefix takes precedence over route matching and passthrough, and `config routes --json` includes the active prefix
+- **Python:** the doctor check counts components added in code even when no plugin paths or modules are configured
 
 ## [0.4.2] - 2026-12-13
 

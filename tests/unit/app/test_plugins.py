@@ -28,7 +28,7 @@ from privyx.app._plugins import load_plugins
 from privyx.app._schema import json_schema
 from privyx.config.schema import Settings
 from privyx.core import ConfigError, Context, ListenerError
-from privyx.detectors import Detector
+from privyx.detectors import Detector, RegexDetector
 from privyx.events import AppStarting, AppStopping
 from privyx.providers import GenericProvider
 from privyx.proxy._asgi import create_app
@@ -524,6 +524,52 @@ def test_doctor_loads_plugins_from_modules(bundle: str, monkeypatch: pytest.Monk
     ok, detail = _check_plugins(Settings(plugins={"modules": [bundle]}), Privyx())
     assert ok
     assert detail == "1 plugin(s) — detector: bundle"
+
+
+@pytest.mark.parametrize("disabled", [False, True], ids=["defaults", "disabled"])
+def test_doctor_counts_components_added_in_python(tmp_path: Path, disabled: bool) -> None:
+    config: dict[str, Any] = {}
+    if disabled:
+        config["plugins"] = {
+            "enabled": False,
+            "paths": [str(tmp_path / "missing.py")],
+            "modules": ["acme_missing"],
+        }
+    app = Privyx(_config(tmp_path, config), vault={"type": "memory"}, anchor={"secret": ""})
+    before = next(check for check in app.diagnostics.doctor() if check.name == "plugins")
+    assert before.ok
+    assert before.message == "no plugin paths configured"
+
+    @app.add
+    class ExampleDetector(RegexDetector):
+        name = "example"
+
+    check = next(check for check in app.diagnostics.doctor() if check.name == "plugins")
+    listed = app.plugins.list()
+    assert listed.loaded == []
+    assert [(item.kind, item.name) for item in listed.components] == [("detector", "example")]
+    assert check.ok
+    assert check.message == "1 plugin(s) — detector: example"
+
+
+def test_doctor_counts_python_and_configured_components(tmp_path: Path) -> None:
+    paths = [str(_write(tmp_path / "plugins", "example.py", CONFIGURED))]
+    config = _config(tmp_path, {"plugins": {"paths": paths}})
+    app = Privyx(config, vault={"type": "memory"}, anchor={"secret": ""})
+
+    @app.add
+    class SeenDetector(RegexDetector):
+        name = "seen"
+
+    check = next(check for check in app.diagnostics.doctor() if check.name == "plugins")
+    listed = app.plugins.list()
+    assert [(item.kind, item.name) for item in listed.components] == [
+        ("detector", "acme_id"),
+        ("detector", "seen"),
+        ("operator", "seen"),
+    ]
+    assert check.ok
+    assert check.message == "3 plugin(s) — detector: acme_id, seen, operator: seen"
 
 
 # --- the schema -------------------------------------------------------------
