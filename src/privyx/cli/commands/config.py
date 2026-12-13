@@ -291,7 +291,8 @@ def trust() -> None:
 
 
 @config.command("lint")
-def lint() -> None:
+@json_option
+def lint(as_json: bool) -> None:
     """Show spellings of your terms and built-in values that are not masked.
 
     Each term in the config is tried in other spellings (DB_JOHN, JOHN__SMITH,
@@ -310,6 +311,18 @@ def lint() -> None:
         found = asyncio.run(Privyx().diagnostics.lint())
     except PrivyxError as exc:
         fail(exc)
+    if as_json:
+        counts = {
+            "checked": len(found.checked),
+            "unchecked": len(found.unchecked),
+            "warnings": len(found.warnings),
+            "terms": found.terms,
+            "spellings": found.spellings,
+            "samples": found.samples,
+            "leaks": found.leaks,
+        }
+        click.echo(json.dumps(counts, indent=2))
+        sys.exit(1 if found.leaks else 0)
     for warning in found.warnings:
         click.echo(f"warning: {warning}")
     for detector in found.unchecked:
@@ -334,7 +347,8 @@ def _count(n: int, noun: str) -> str:
 
 
 @config.command("routes")
-def routes() -> None:
+@json_option
+def routes(as_json: bool) -> None:
     """Show which request paths are masked, and with which wire schema."""
     from privyx.app import Privyx
     from privyx.core import PrivyxError
@@ -344,6 +358,14 @@ def routes() -> None:
         found = Privyx().config.routes()
     except PrivyxError as exc:
         fail(exc)
+    if as_json:
+        report = {
+            "mode": found.mode,
+            "routes": [{"path": path, "dialect": kind} for path, kind in found.routes.items()],
+            "other": found.other_action,
+        }
+        click.echo(json.dumps(report, indent=2))
+        return
     click.echo(f"Mode: {found.mode}  Upstream: {redact(found.upstream, 'url')}")
     click.echo("")
     width = max(len("PATH"), *(len(p) for p in found.routes)) if found.routes else len("PATH")

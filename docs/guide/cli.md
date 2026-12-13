@@ -469,6 +469,7 @@ Show what the configured detector and policy find in a text.
 
 ```bash
 privyx detect [--transform] [--no-policy] [--explain] TEXT...
+privyx detect --json [--no-policy] TEXT...
 privyx detect --entity NAME
 privyx detect --pattern REGEX
 echo "mail alice@example.com" | privyx detect --stdin
@@ -480,8 +481,29 @@ echo "mail alice@example.com" | privyx detect --stdin
 | `--policy` / `--no-policy` | Apply the configured policy (default) or show every detection. |
 | `--explain` | For each span, the detector and rule that found it (a built-in pattern, your `patterns`, or your `terms`) and whether the policy masks all of it, part of it, or none. |
 | `--stdin` | Read the text from standard input. |
+| `--json` | Write one JSON object to stdout with each finding's `start`, `end`, and `category`. The detected text is omitted. |
 | `--entity NAME` | Check the regex of this entity instead of detecting: the configured one, or a built-in such as `EMAIL`. |
 | `--pattern REGEX` | Check this regex instead of detecting, for one you are writing. |
+
+```console
+$ printf '%s\n' '😀 mail ana@example.com' | privyx detect --stdin --json
+{
+  "findings": [
+    {
+      "start": 7,
+      "end": 22,
+      "category": "EMAIL"
+    }
+  ]
+}
+```
+
+Offsets count Unicode code points from zero, with an exclusive `end`. Multiple
+text arguments are joined with a single space. A successful scan exits with
+status 0 and returns `{"findings": []}` when there are no findings. `--no-policy`
+includes findings the policy would filter out. `--json` is incompatible with
+`--transform`, `--explain`, `--entity`, and `--pattern`. Configuration errors exit
+with status 1 and usage errors with status 2, both with diagnostics on stderr.
 
 `--entity` and `--pattern` take no text and cannot be combined. They report
 whether the regex can backtrack catastrophically, and how fast it scans
@@ -570,6 +592,9 @@ and the disposition of unlisted paths. Passthrough prints a warning; invalid
 routes fail. Exits with a non-zero status if any check fails. `--json` writes
 the checks as a JSON list instead, each with its `name`, `ok`, and `message`.
 
+The `plugins` check counts the registered non-built-in components and lists
+their names by kind, matching the component inventory in [`privyx plugin list`](#privyx-plugin).
+
 Configuration is loaded once per invocation, including password-manager
 references, and all checks use the same settings. A later invocation reads
 configuration again. If loading fails, doctor reports a single configuration
@@ -607,8 +632,9 @@ Privyx Doctor
 ```
 ## `privyx config`
 
-Show, change, check, and migrate the configuration. Without a command it
-prints a summary of the settings in use.
+Show, change, and check the configuration. Without a command it prints a
+summary of the settings in use. To migrate an older config, use Privyx 0.3.5
+as shown in [Upgrading](upgrading.md#from-02-or-03-to-04).
 
 ```bash
 privyx config                    # a summary
@@ -621,9 +647,9 @@ privyx config edit [--project]
 privyx config path
 privyx config schema
 privyx config validate [FILE]
-privyx config routes
+privyx config routes [--json]
 privyx config trust
-privyx config lint
+privyx config lint [--json]
 ```
 
 A `KEY` is a dotted path such as `server.port` or `features.audit.path`.
@@ -658,6 +684,9 @@ $ privyx config get server.port
 Print a setting's value, the layer it comes from, its default, and the
 environment variable that sets it, with the older names of that variable. `--json`
 writes the same fields as a JSON object.
+
+For a group, `source` lists the layers that supplied its effective values, in
+alphabetical order when there are several.
 
 ```console
 $ privyx config explain server.port
@@ -728,6 +757,27 @@ PATH                                    SCHEMA
 Other paths: forwarded unchanged, without masking
 ```
 
+Use `--json` to compare effective masking routes in scripts. It writes one
+object with the proxy `mode`, an ordered list of `path` and `dialect` pairs
+(including wildcard routes supplied by plugins), and the `other` action for
+unlisted paths. In transparent mode, `other` is `"forward"` when passthrough is
+enabled and `"403"` when it is disabled. In gateway mode it is always `"404"`.
+The JSON omits the upstream URL. If the config fails to load, the command
+exits with status 1 and writes the error to stderr.
+
+For a gateway configured with only `/v1/chat/completions`, the report is
+
+```console
+$ privyx -c gateway.yaml config routes --json
+{
+  "mode": "gateway",
+  "routes": [
+    {"path": "/v1/chat/completions", "dialect": "openai"}
+  ],
+  "other": "404"
+}
+```
+
 ### `privyx config trust`
 
 Trust the config files of the working directory: `privyx.yaml` and
@@ -749,7 +799,7 @@ Show which spellings of your terms, and which built-in values, slip past
 masking with a configuration.
 
 ```bash
-privyx config lint
+privyx config lint [--json]
 ```
 
 Each entry under `detectors.regex.terms` is tried as written and in spellings a term
@@ -792,11 +842,36 @@ the detector type does not use, such as `terms` under `type: presidio` in the
 same file, stops lint with an error instead; see
 [Settings per type](configuration.md#settings-per-type).
 
-The exit code is 1 when a spelling is not fully masked, so lint can run in CI.
-The output shows your terms, like `detect`. `presidio`, `llm`, and plugin
+The text report shows your terms, like `detect`. `presidio`, `llm`, and plugin
 detectors are not run; lint names them as not checked. Spellings outside the
 list, such as accented letters (`jóhn`), look-alike letters from other
 alphabets, or digits for letters (`j0hn`), are not tried.
+
+Use `--json` in scripts or CI to get a single object on stdout with only counts.
+Using the same `my.yaml` as above gives this report.
+
+```console
+$ privyx -c my.yaml config lint --json
+{
+  "checked": 1,
+  "unchecked": 0,
+  "warnings": 0,
+  "terms": 1,
+  "spellings": 16,
+  "samples": 4,
+  "leaks": 4
+}
+```
+
+`checked` and `unchecked` count the enabled detectors that lint ran and
+skipped. `checked` is `0` when there are no regex detectors to check.
+`spellings` includes variants of your terms and the built-in test values
+counted by `samples`. `leaks` counts spellings that were not fully masked.
+`warnings` counts messages without including their text.
+
+In either format, lint exits `1` when `leaks` is greater than zero and `0`
+otherwise, including when no detector was checked. A configuration error
+exits `1` with a message on stderr and empty stdout. A usage error exits `2`.
 
 ## `privyx session`
 

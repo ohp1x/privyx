@@ -111,6 +111,21 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
+## Restore JSON before Pydantic validation
+
+A model can return valid JSON that still contains masking tokens. If a field
+expects an email address, its validator can reject the token. Keep the session
+from `app.masking.mask` and pass it to `app.masking.unmask` with `fmt="json"`
+before calling `model_validate_json`.
+
+This example simulates the reply without calling a provider. Both masked
+email fields fail validation. After restoration, strict validation accepts
+the original contacts, including their integer IDs and boolean statuses.
+
+```python
+--8<-- "examples/structured_output.py"
+```
+
 ## Extending the engine
 
 To add a detector, an operator, a policy, a vault, a provider, or another kind

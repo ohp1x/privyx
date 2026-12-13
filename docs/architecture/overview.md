@@ -70,7 +70,7 @@ and those below:
 | 1 | `token/` | Logical token and configurable codec, the only place token syntax lives | Layers 0-1 |
 | 1 | `security/` | Keys, crypto, redaction | Layers 0-1 |
 | 1 | `streaming/` | SSE parsing, hold-back restore, stream router | Layers 0-1 |
-| 2 | `config/` | Settings, files and layers, presets, environment, migration | Layers 0-2 |
+| 2 | `config/` | Settings, files and layers, presets, environment, validation | Layers 0-2 |
 | 3 | `detectors/`, `policies/`, `operators/`, `anchors/`, `vaults/`, `providers/`, `secrets/`, `dialects/`, `agents/`, `features/` | The kinds of component, each with its built-in types | Layers 0-2, and no other kind |
 | 4 | `engine/` | `PrivacyEngine`: detect, apply policy, operate, store; no HTTP | Layers 0-4 |
 | 5 | `proxy/` | The exchange pipeline, routing, headers, leak check, upstream, and the ASGI adapter, the one place that knows FastAPI | Layers 0-5 |
@@ -81,14 +81,12 @@ and those below:
 `observability/` holds the audit logger, logging setup, tracing helpers, and
 usage counting. Each of its modules counts at the layer of the package it
 serves: the audit logger with `events`, tracing with `features`, usage with
-`dialects`, and logging setup with `app`.
+`proxy`, and logging setup with `app`.
 
 `tests/unit/test_layers.py` enforces the map. An import inside a function
 counts; one under `if TYPE_CHECKING:` does not. A module whose name starts with
 `_` is private to its package: other packages import what the package's
-`__init__` exports, except `app`, which assembles them all. The one allowed
-exception is usage counting, which asks `detectors` to tell a model name from
-personal data.
+`__init__` exports, except `app`, which assembles them all.
 
 ## Data flow (request)
 
