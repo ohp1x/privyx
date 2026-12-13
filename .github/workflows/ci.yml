@@ -18,12 +18,11 @@ on:
 permissions:
   contents: read
 
-# Only PR updates and pushes to main supersede earlier runs.
+# Only PR updates supersede earlier runs.
 concurrency:
   group: >-
     ${{ github.workflow }}-${{
       github.event_name == 'pull_request' && format('pr-{0}', github.event.number) ||
-      github.event_name == 'push' && github.ref == 'refs/heads/main' && 'main' ||
       github.run_id }}
   cancel-in-progress: true
 
