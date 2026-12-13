@@ -623,7 +623,7 @@ privyx config schema
 privyx config validate [FILE]
 privyx config routes
 privyx config trust
-privyx config lint
+privyx config lint [--json]
 ```
 
 A `KEY` is a dotted path such as `server.port` or `features.audit.path`.
@@ -749,7 +749,7 @@ Show which spellings of your terms, and which built-in values, slip past
 masking with a configuration.
 
 ```bash
-privyx config lint
+privyx config lint [--json]
 ```
 
 Each entry under `detectors.regex.terms` is tried as written and in spellings a term
@@ -792,11 +792,36 @@ the detector type does not use, such as `terms` under `type: presidio` in the
 same file, stops lint with an error instead; see
 [Settings per type](configuration.md#settings-per-type).
 
-The exit code is 1 when a spelling is not fully masked, so lint can run in CI.
-The output shows your terms, like `detect`. `presidio`, `llm`, and plugin
+The text report shows your terms, like `detect`. `presidio`, `llm`, and plugin
 detectors are not run; lint names them as not checked. Spellings outside the
 list, such as accented letters (`jóhn`), look-alike letters from other
 alphabets, or digits for letters (`j0hn`), are not tried.
+
+Use `--json` in scripts or CI to get a single object on stdout with only counts.
+Using the same `my.yaml` as above gives this report.
+
+```console
+$ privyx -c my.yaml config lint --json
+{
+  "checked": 1,
+  "unchecked": 0,
+  "warnings": 0,
+  "terms": 1,
+  "spellings": 16,
+  "samples": 4,
+  "leaks": 4
+}
+```
+
+`checked` and `unchecked` count the enabled detectors that lint ran and
+skipped. `checked` is `0` when there are no regex detectors to check.
+`spellings` includes variants of your terms and the built-in test values
+counted by `samples`. `leaks` counts spellings that were not fully masked.
+`warnings` counts messages without including their text.
+
+In either format, lint exits `1` when `leaks` is greater than zero and `0`
+otherwise, including when no detector was checked. A configuration error
+exits `1` with a message on stderr and empty stdout. A usage error exits `2`.
 
 ## `privyx session`
 
