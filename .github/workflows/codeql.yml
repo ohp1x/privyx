@@ -14,6 +14,14 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: >-
+    ${{ github.workflow }}-${{
+      github.event_name == 'pull_request' && format('pr-{0}', github.event.number) ||
+      github.event_name == 'push' && github.ref == 'refs/heads/main' && 'main' ||
+      github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   analyze:
     runs-on: ubuntu-latest

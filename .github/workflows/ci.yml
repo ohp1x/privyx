@@ -18,6 +18,15 @@ on:
 permissions:
   contents: read
 
+# Only PR updates and pushes to main supersede earlier runs.
+concurrency:
+  group: >-
+    ${{ github.workflow }}-${{
+      github.event_name == 'pull_request' && format('pr-{0}', github.event.number) ||
+      github.event_name == 'push' && github.ref == 'refs/heads/main' && 'main' ||
+      github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   check:
     runs-on: ubuntu-latest
@@ -39,10 +48,11 @@ jobs:
       - uses: astral-sh/setup-uv@v7
         with:
           enable-cache: true
+          cache-suffix: check
       - run: uv sync --all-extras --locked
       - run: uv run ruff check src tests
       - run: uv run mypy src
-      - run: uv run pytest --cov=privyx --cov-report=term
+      - run: uv run pytest ${{ github.event_name != 'pull_request' && '--cov=privyx --cov-report=term' || '' }}
 
   # `check` runs on the .python-version above; requires-python allows newer too.
   test:
@@ -51,13 +61,14 @@ jobs:
       fail-fast: false
       matrix:
         python: ["3.13", "3.14", "3.15"]
-    env:
-      UV_PYTHON: ${{ matrix.python }}
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v7
         with:
           enable-cache: true
+          # Include the interpreter in the cache key so other jobs cannot
+          # claim the cache before Python 3.15 saves its built wheels.
+          python-version: ${{ matrix.python }}
       # presidio's spaCy has no build for Python 3.15 yet.
       - run: uv sync --all-extras --locked ${{ matrix.python == '3.15' && '--no-extra presidio' || '' }}
       - run: uv run pytest

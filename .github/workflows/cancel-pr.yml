@@ -1,0 +1,29 @@
+name: Cancel merged PR checks
+
+on:
+  pull_request:
+    types: [closed]
+    branches: [main]
+    # Match CI pushes to main. A docs-only merge may have no replacement run.
+    paths:
+      - "**"
+      - "!**.md"
+      - "!mkdocs.yml"
+      - docs/guide/configuration.md
+      - docs/guide/cli.md
+
+permissions: {}
+
+jobs:
+  cancel:
+    if: github.event.pull_request.merged
+    runs-on: ubuntu-slim
+    strategy:
+      matrix:
+        workflow: [CI, CodeQL]
+    # Enter the original PR's group without granting actions: write.
+    concurrency:
+      group: ${{ matrix.workflow }}-pr-${{ github.event.number }}
+      cancel-in-progress: true
+    steps:
+      - run: echo "Superseded by the push to main"
