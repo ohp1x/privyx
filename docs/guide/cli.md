@@ -646,7 +646,7 @@ privyx config edit [--project]
 privyx config path
 privyx config schema
 privyx config validate [FILE]
-privyx config routes
+privyx config routes [--json]
 privyx config trust
 privyx config lint [--json]
 ```
@@ -754,6 +754,27 @@ PATH                                    SCHEMA
 /v1/chat/completions                    openai
 ...
 Other paths: forwarded unchanged, without masking
+```
+
+Use `--json` to compare effective masking routes in scripts. It writes one
+object with the proxy `mode`, an ordered list of `path` and `dialect` pairs
+(including wildcard routes supplied by plugins), and the `other` action for
+unlisted paths. In transparent mode, `other` is `"forward"` when passthrough is
+enabled and `"403"` when it is disabled. In gateway mode it is always `"404"`.
+The JSON omits the upstream URL. If the config fails to load, the command
+exits with status 1 and writes the error to stderr.
+
+For a gateway configured with only `/v1/chat/completions`, the report is
+
+```console
+$ privyx -c gateway.yaml config routes --json
+{
+  "mode": "gateway",
+  "routes": [
+    {"path": "/v1/chat/completions", "dialect": "openai"}
+  ],
+  "other": "404"
+}
 ```
 
 ### `privyx config trust`

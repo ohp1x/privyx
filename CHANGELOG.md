@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - **CLI:** `detect --json` reports categories and character offsets for scripts without printing detected values
 - **CLI:** `privyx config lint --json` reports counts for CI without exposing terms, spellings, or warning text
+- **CLI:** add `config routes --json` so scripts can compare effective masking routes and the action for unlisted paths without exposing the upstream URL
 
 ### Fixed
 

@@ -478,6 +478,88 @@ def test_routes_shows_what_the_proxy_serves(runner: CliRunner, tmp_path: Path) -
     assert ["/model/*/converse", "acme-converse"] in shown  # the plugin's dialect brought it
 
 
+@pytest.mark.parametrize(
+    ("mode", "passthrough_unknown", "other"),
+    [("transparent", True, "forward"), ("transparent", False, "403"), ("gateway", True, "404")],
+)
+def test_routes_writes_effective_routes_as_json(
+    runner: CliRunner, tmp_path: Path, mode: str, passthrough_unknown: bool, other: str
+) -> None:
+    from privyx.app import Privyx
+
+    config = tmp_path / "config.yaml"
+    config.write_text(
+        yaml.safe_dump(
+            {
+                "provider": {"type": "generic", "base_url": "https://llm.example.com"},
+                "proxy": {"mode": mode, "passthrough_unknown": passthrough_unknown},
+            }
+        ),
+        encoding="utf-8",
+    )
+    expected = Privyx(config=config).config.routes()
+
+    result = runner.invoke(cli, ["-c", str(config), "config", "routes", "--json"])
+
+    assert result.exit_code == 0, result.stderr
+    assert result.stderr == ""
+    assert json.loads(result.stdout) == {
+        "mode": mode,
+        "routes": [{"path": path, "dialect": kind} for path, kind in expected.routes.items()],
+        "other": other,
+    }
+
+
+def test_routes_json_includes_plugin_wildcard_in_order(runner: CliRunner, tmp_path: Path) -> None:
+    from privyx.app import Privyx
+
+    config = _relay_config(tmp_path)
+    expected = Privyx(config=config).config.routes()
+
+    result = runner.invoke(cli, ["-c", str(config), "config", "routes", "--json"])
+
+    assert result.exit_code == 0, result.stderr
+    assert result.stderr == ""
+    routes = json.loads(result.stdout)["routes"]
+    assert [(row["path"], row["dialect"]) for row in routes] == list(expected.routes.items())
+    assert {"path": "/model/*/converse", "dialect": "acme-converse"} in routes
+
+
+def test_routes_json_can_report_no_routes(runner: CliRunner, tmp_path: Path) -> None:
+    config = tmp_path / "config.yaml"
+    config.write_text(
+        "proxy:\n  mode: gateway\n  routes:\n    /api/chat: ollama\n", encoding="utf-8"
+    )
+
+    result = runner.invoke(cli, ["-c", str(config), "config", "routes", "--json"])
+
+    assert result.exit_code == 0, result.stderr
+    assert result.stderr == ""
+    assert json.loads(result.stdout) == {"mode": "gateway", "routes": [], "other": "404"}
+
+
+@pytest.mark.parametrize("opts", [[], ["--json"]])
+def test_routes_sends_config_errors_to_stderr(
+    runner: CliRunner, tmp_path: Path, opts: list[str]
+) -> None:
+    config = tmp_path / "bad.yaml"
+    config.write_text("proxy:\n  mode: invalid\n", encoding="utf-8")
+
+    result = runner.invoke(cli, ["-c", str(config), "config", "routes", *opts])
+
+    assert result.exit_code == 1
+    assert result.stdout == ""
+    assert "proxy.mode" in result.stderr
+
+
+def test_routes_json_rejects_misplaced_config_option(runner: CliRunner) -> None:
+    result = runner.invoke(cli, ["config", "routes", "--json", "--config", "config.yaml"])
+
+    assert result.exit_code == 2
+    assert result.stdout == ""
+    assert "Use 'privyx --config FILE COMMAND'" in result.stderr
+
+
 def test_doctor_counts_what_the_proxy_serves(runner: CliRunner, tmp_path: Path) -> None:
     result = runner.invoke(cli, ["-c", str(_relay_config(tmp_path)), "doctor", "--json"])
 
