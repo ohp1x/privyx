@@ -380,18 +380,42 @@ It uses the optional `providers` extra, a synthetic contact, and a dummy key.
 uv run --extra providers python examples/async_openai.py
 ```
 
-Uvicorn runs `Privyx.asgi()` in a task on an ephemeral loopback port and
-handles ASGI startup and shutdown. `AsyncOpenAI` calls the Chat Completions
-route, and the mock upstream on the same listener echoes the placeholder
-Privyx sent it. The SDK receives restored JSON before `model_validate_json`
-checks the email, integer, and boolean fields. The SDK also receives the
-original address in the stream when the mock splits its placeholder across
-SSE events.
+Both paths use Chat Completions and the same mock upstream. The SDK receives
+restored JSON before `model_validate_json` checks the email, integer, and
+boolean fields. It also receives the original address in the stream when the
+mock splits its placeholder across SSE events.
 
-The stream context closes the response when the caller is cancelled. The
-outer context closes the SDK client, then shuts down the server and lets the
-Privyx lifespan release its resources. The integration tests hold the mock
-stream open to check both early delivery and cleanup on cancellation.
+### With a loopback server
+
+The command above runs Uvicorn on an ephemeral loopback port. The outer
+context closes the SDK client and then shuts down the server. The ASGI lifespan
+owns the Privyx engine, pipeline, and upstream HTTP client.
+
+### Without a listening socket
+
+```bash
+uv run --extra providers python examples/async_openai.py --no-server
+```
+
+A custom `httpx` transport in the example converts
+`POST /v1/chat/completions` into an `Exchange` for `Pipeline.handle()`.
+The pipeline sends requests to an in-memory mock through a second HTTP client.
+The transport rejects other routes and yields SSE bytes as they arrive. The
+integration tests hold the final event until the SDK receives restored text.
+
+To use this pattern in an application, assemble the engine, provider, pipeline,
+upstream client, and SDK transport. The example covers Chat Completions with
+its mock and disables passthrough. Your application supplies the provider
+configuration and upstream client for its own deployment.
+
+- Keep SDK streams in an `async with` block. Closing a response, including on
+  cancellation, closes the pipeline reply and its upstream response. The
+  pipeline ends the per-request session on batch completion or stream closure.
+- Close the SDK client after its streams finish. It owns the HTTP client that
+  carries requests to the custom transport.
+- Close the pipeline and engine when the application shuts down. The example
+  also closes the mock HTTP client it creates. If you supply a client, your
+  application owns it and can still use it after the pipeline closes.
 
 ## Next steps
 
