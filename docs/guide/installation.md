@@ -156,23 +156,38 @@ changing a config file.
 
 ## Upgrade
 
+If you are upgrading from 0.2 or 0.3 to 0.4, follow the
+[migration steps](upgrading.md#from-02-or-03-to-04) for your config and
+scripts before upgrading.
+
+If you use a config file, run `config validate` and `doctor` with the
+upgraded version.
+
 === "pip"
 
     ```bash
     pip install --upgrade privyx
+    privyx -c your.yaml config validate
+    privyx -c your.yaml doctor
     ```
 
 === "uv"
 
     ```bash
     uv tool upgrade privyx
+    privyx -c your.yaml config validate
+    privyx -c your.yaml doctor
     ```
 
 === "No install"
 
     ```bash
     uvx privyx@latest --version
+    uvx privyx@latest -c your.yaml config validate
+    uvx privyx@latest -c your.yaml doctor
     ```
+
+    Include any [extras](#extras) that your config needs when running `uvx`.
 
 === "Docker"
 
@@ -180,9 +195,18 @@ changing a config file.
     docker pull ohp1x/privyx
     ```
 
+    Run the checks from the directory containing `your.yaml`. Mount the
+    directory so the container can read files named by `include`.
+
+    ```bash
+    docker run --rm -v "$PWD:/config:ro" \
+      ohp1x/privyx -c /config/your.yaml config validate
+    docker run --rm -v "$PWD:/config:ro" \
+      ohp1x/privyx -c /config/your.yaml doctor
+    ```
+
 The [changelog](https://github.com/ohp1x/privyx/blob/main/CHANGELOG.md) lists
-what each release changed. See [Upgrading](upgrading.md) for the version and
-deprecation policies, planned 0.2 defaults, and how to retain previous behavior.
+what each release changed.
 
 ## Next steps
 
