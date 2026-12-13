@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Added
 
 - **Detection:** a synthetic English and Indonesian evaluation compares name and postal address detection with built-in regex and optional Presidio
+- **Examples:** use `AsyncOpenAI` with Privyx in the same process to restore ordinary and streamed replies from a mock provider
 
 ### Fixed
 
