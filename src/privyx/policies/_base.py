@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from privyx.core import Component, Context, Detection
+from privyx.core import Component, Context, Detection, FallbackDetection
 
 
 class Policy(Component, kind="policy"):
@@ -29,6 +29,20 @@ class Policy(Component, kind="policy"):
     def reason(self) -> str:
         """Why this policy leaves a detected span unmasked, as ``privyx detect`` says it."""
         return f"the {self.name} policy left it out"
+
+
+async def select(policy: Policy, detection: Detection, context: Context) -> Detection:
+    """Ask the policy about alternatives when it drops the preferred detections."""
+    if not isinstance(detection, FallbackDetection):
+        return await policy.decide(detection, context)
+    primary = Detection(list(detection.spans), cacheable=detection.cacheable)
+    chosen = await policy.decide(primary, context)
+    if alternatives := detection.alternatives(chosen):
+        # A policy can limit matches across the entire input. Let it reconsider
+        # all candidates together when a fallback becomes available.
+        candidates = Detection(detection.spans + alternatives, cacheable=detection.cacheable)
+        return await policy.decide(candidates, context)
+    return chosen
 
 
 def _overrides(cls: type, *methods: str) -> bool:

@@ -5,18 +5,20 @@ from __future__ import annotations
 import asyncio
 import io
 import json
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
-from privyx.core import Session, SessionNotFoundError, VaultError
+from privyx.app import Privyx
+from privyx.core import Context, Detection, Session, SessionNotFoundError, VaultError
 from privyx.detectors import RegexDetector
 from privyx.detectors._pattern import DEFAULT_PATTERNS
 from privyx.engine import PrivacyEngine
 from privyx.engine._engine import KEY_PROBE_LIMIT
 from privyx.operators._pseudonym import PseudonymOperator
 from privyx.operators._redact import RedactOperator
-from privyx.policies import DefaultPolicy, StrictPolicy
+from privyx.policies import DefaultPolicy, Policy, StrictPolicy
 from privyx.testing import audit_to, opened
 from privyx.vaults import MemoryVault
 
@@ -85,6 +87,109 @@ async def test_transform_then_restore_url_password(
 
     restored = await engine.restore(transformed.text, session.session_id)
     assert restored.text == text
+
+
+@pytest.mark.parametrize("decode", [False, True])
+@pytest.mark.parametrize("normalize", [False, True])
+@pytest.mark.parametrize(
+    "allowed",
+    [["EMAIL"], ["URL_CREDENTIAL"], ["EMAIL", "URL_CREDENTIAL"], ["PHONE"]],
+)
+async def test_url_password_falls_back_to_an_allowed_detection(
+    decode: bool, normalize: bool, allowed: list[str]
+) -> None:
+    detector = RegexDetector(decode=decode, normalize=normalize)
+    engine = PrivacyEngine(
+        detector=detector,
+        policy=StrictPolicy(allowed=allowed),
+        operator=PseudonymOperator(),
+        vault=MemoryVault(),
+    )
+    # A dummy connection string with a percent-encoded separator.
+    text = "café https://alice%3Acanary@db.example/path"
+    session = await engine.get_or_create_session()
+    masked = await engine.transform(text, session=session)
+    raw = detector.detect_sync(text, Context()).spans
+    assert [s.entity_type for s in raw] == ["URL_CREDENTIAL" if decode else "EMAIL"]
+
+    if decode and "URL_CREDENTIAL" in allowed:
+        entity, original = "URL_CREDENTIAL", "canary"
+    elif "EMAIL" in allowed:
+        entity, original = "EMAIL", "alice%3Acanary@db.example"
+    else:
+        assert not masked.transformations
+        assert masked.text == text
+        return
+
+    (span,) = masked.transformations
+    start = text.index(original)
+    end = start + len(original)
+    assert (span.entity_type, span.start, span.end) == (entity, start, end)
+    assert span.original == original
+    assert masked.text == text[:start] + span.replacement + text[end:]
+    assert (await engine.restore(masked.text, session.session_id)).text == text
+
+
+async def test_url_fallback_respects_a_policy_limit_across_all_matches() -> None:
+    class FirstEmailPolicy(Policy):
+        name = "first-email"
+
+        def decide_sync(self, detection: Detection, context: Context) -> Detection:
+            return Detection([s for s in detection.spans if s.entity_type == "EMAIL"][:1])
+
+    app = Privyx(
+        detectors={"regex": {"decode": True}},
+        policy={"type": "first-email"},
+        vault={"type": "memory"},
+        anchor={"secret": ""},
+    )
+    app.add(FirstEmailPolicy)
+    email = "ana@example.com"
+    rest = " and https://alice%3Acanary@db.example/path"
+    (span,) = await app.inspection.spans(email + rest)
+    assert (span.entity, span.text) == ("EMAIL", email)
+    masked = await app.masking.mask(email + rest)
+    assert masked.text == "<PRIVYX_EMAIL_1>" + rest
+    assert await app.masking.unmask(masked.text, session=masked.session) == email + rest
+
+
+@pytest.mark.parametrize("merge_before_policy", [False, True])
+async def test_url_detection_preference_survives_cache_composition_and_json(
+    merge_before_policy: bool,
+) -> None:
+    class CopyingPolicy(StrictPolicy):
+        name = "copying-policy"
+
+        def decide_sync(self, detection: Detection, context: Context) -> Detection:
+            if merge_before_policy:
+                detection = detection.merged()
+            chosen = super().decide_sync(detection, context)
+            return Detection([replace(span) for span in chosen.spans])
+
+    app = Privyx(
+        detectors={"regex": {"decode": True}, "project": {"type": "regex", "builtins": False}},
+        policy={"type": "copying-policy", "allowed": ["EMAIL"]},
+        vault={"type": "memory"},
+        anchor={"secret": ""},
+    )
+    app.add(CopyingPolicy)
+    value = "https://alice%3Acanary@db.example"
+    payload = json.dumps({"connection": value})
+
+    async with app.engine():
+        for _ in range(2):
+            masked = await app.masking.mask(payload, fmt="json")
+            assert json.loads(masked.text)["connection"].startswith("https://<PRIVYX_EMAIL_")
+            restored = await app.masking.unmask(masked.text, fmt="json", session=masked.session)
+            assert json.loads(restored) == json.loads(payload)
+        (finding,) = (await app.masking.detect(value, categories=["EMAIL"])).findings
+        assert finding.category == "EMAIL"
+
+    (raw,) = await app.inspection.spans(value, policy=False)
+    assert (raw.entity, raw.text) == ("URL_CREDENTIAL", "canary")
+    (explained,) = await app.inspection.explain(value)
+    assert explained.span.entity == "EMAIL"
+    assert explained.outcome == "masked"
 
 
 @pytest.mark.asyncio

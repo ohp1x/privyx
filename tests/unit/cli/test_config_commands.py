@@ -6,6 +6,7 @@ import json
 import os
 import stat
 import subprocess
+from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
@@ -498,6 +499,17 @@ def test_routes_writes_effective_routes_as_json(
         encoding="utf-8",
     )
     expected = Privyx(config=config).config.routes()
+
+    assert asdict(expected) == {
+        "mode": expected.mode,
+        "upstream": expected.upstream,
+        "routes": expected.routes,
+        "other": expected.other,
+    }
+    assert (
+        type(expected)(expected.mode, expected.upstream, expected.routes, expected.other)
+        == expected
+    )
 
     result = runner.invoke(cli, ["-c", str(config), "config", "routes", "--json"])
 

@@ -114,6 +114,40 @@ class Detection:
         return bool(self.spans)
 
 
+class FallbackDetection(Detection):
+    """A detection with alternatives for policies that reject a preferred span."""
+
+    __slots__ = ("fallbacks",)
+
+    def __init__(
+        self, spans: list[Span], fallbacks: list[tuple[Span, Span]], *, cacheable: bool = True
+    ) -> None:
+        super().__init__(spans, cacheable=cacheable)
+        self.fallbacks = fallbacks
+
+    def alternatives(self, chosen: Detection) -> list[Span]:
+        """Find the fallbacks left after the policy's decision on the primary spans."""
+        kept = {_span_key(s) for s in chosen.spans}
+        independent = {_span_key(s) for s in self.spans}
+        replaced = {
+            _span_key(fallback)
+            for fallback, preferred in self.fallbacks
+            if _span_key(preferred) in kept
+        }
+        excluded = kept | replaced | independent
+        return list(
+            {
+                _span_key(span): span
+                for span, _ in self.fallbacks
+                if _span_key(span) not in excluded
+            }.values()
+        )
+
+
+def _span_key(span: Span) -> tuple[int, int, str]:
+    return span.start, span.end, span.entity_type
+
+
 @dataclass(slots=True)
 class Transformation:
     """A single replacement applied to a source string."""

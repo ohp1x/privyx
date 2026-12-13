@@ -41,6 +41,7 @@ from privyx.core._registry import Registry
 from privyx.core._registry import imported as imported
 from privyx.core._registry import lazy_attribute as lazy_attribute
 from privyx.core._results import Detection, Span, Transformation, TransformResult
+from privyx.core._results import FallbackDetection as FallbackDetection
 from privyx.core._session import Session
 from privyx.core._text import apply_replacements as apply_replacements
 from privyx.core._walk import DOCUMENT_KEYS as DOCUMENT_KEYS

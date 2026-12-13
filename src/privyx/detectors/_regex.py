@@ -7,7 +7,7 @@ from typing import Any
 
 from pydantic import Field
 
-from privyx.core import Context, Detection, Span
+from privyx.core import Context, Detection, FallbackDetection, Span
 from privyx.detectors import _catalog as catalog
 from privyx.detectors import _decode as decode
 from privyx.detectors import _normalize as normalize
@@ -108,14 +108,14 @@ class RegexDetector(Detector):
 
     def detect_sync(self, text: str, context: Context) -> Detection:
         detection = _detect(self._compiled, text)
-        url_separators: set[int] | None = None
+        replacements: dict[int, list[Span]] | None = None
         if self._decode:
             url_passwords: list[Span] | None = [] if self._builtin_url_credentials else None
             hidden = decode.hidden(
                 text, lambda t: _detect(self._compiled, t), url_passwords=url_passwords
             )
             if url_passwords:
-                url_separators = set()
+                replacements = {}
                 raw_starts = {s.start for s in detection.spans if s.entity_type == "URL_CREDENTIAL"}
                 decoded_ranges = {
                     (s.start, s.end) for s in hidden.spans if s.entity_type == "URL_CREDENTIAL"
@@ -123,7 +123,7 @@ class RegexDetector(Detector):
                 for span in url_passwords:
                     if span.start in raw_starts:
                         continue
-                    url_separators.add(span.end)
+                    replacements.setdefault(span.end, []).append(span)
                     if (span.start, span.end) not in decoded_ranges:
                         hidden.spans.append(span)
             detection.spans += hidden.spans
@@ -134,14 +134,15 @@ class RegexDetector(Detector):
             detection.spans += [
                 s for s in found.spans if (s.start, s.end, s.entity_type) not in seen
             ]
-        if self._builtin_email and url_separators:
-            detection.spans = [
-                s
-                for s in detection.spans
-                if not (
-                    s.entity_type == "EMAIL"
-                    and (at := s.text.find("@")) >= 0
-                    and s.start + at in url_separators
-                )
-            ]
+        if self._builtin_email and replacements:
+            spans: list[Span] = []
+            fallbacks: list[tuple[Span, Span]] = []
+            for span in detection.spans:
+                at = span.text.find("@") if span.entity_type == "EMAIL" else -1
+                if at >= 0 and (preferred := replacements.get(span.start + at)):
+                    fallbacks.extend((span, replacement) for replacement in preferred)
+                else:
+                    spans.append(span)
+            if fallbacks:
+                return FallbackDetection(spans, fallbacks)
         return detection

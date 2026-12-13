@@ -34,6 +34,7 @@ from privyx.core import (
     with_key,
 )
 from privyx.observability.audit import AuditLogger
+from privyx.policies import select
 from privyx.token import FormatCodec
 
 if TYPE_CHECKING:
@@ -287,7 +288,7 @@ class PrivacyEngine:
 
     async def _decide(self, text: str, context: Context) -> Detection:
         """The spans of ``text`` to replace: detected, then kept by the policy."""
-        return await self._policy.decide(await self._detector.detect(text, context), context)
+        return await select(self._policy, await self._detector.detect(text, context), context)
 
     async def delete_session(
         self,

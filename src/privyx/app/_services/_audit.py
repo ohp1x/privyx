@@ -83,31 +83,24 @@ class Audit:
         from privyx.events import record_line
 
         recent: deque[str] = deque(maxlen=count)
-
-        def collect(lines: Iterable[str]) -> None:
-            for record in _records(lines):
-                if record is not None:
-                    try:
-                        recent.append(record_line(record))
-                    except Exception:  # a record with fields the formatter cannot display
-                        continue
-
         with (
             suppress(FileNotFoundError),
             self.path().open(encoding="utf-8", errors="replace") as fh,
         ):
-            if fh.seekable():
-                window = 2 * count
-                tail: deque[str] = deque(maxlen=window)
-                with suppress(FileNotFoundError):
-                    tail.extend(fh)
-                collect(tail)
-                if len(recent) == count or len(tail) < window:
-                    return recent
-                # Rewind the open trail even if its path now points to a rotated file.
-                fh.seek(0)
-                recent.clear()
-            collect(fh)
+            # Never rewind a trail that may have been truncated. Read about a
+            # million characters at a time, always finishing the last line.
+            while batch := fh.readlines(1_000_000):
+                latest: list[str] = []
+                for record in _records(reversed(batch)):
+                    if record is None:
+                        continue
+                    try:
+                        latest.append(record_line(record))
+                    except Exception:  # a record with fields the formatter cannot display
+                        continue
+                    if len(latest) == count:
+                        break
+                recent.extend(reversed(latest))
         return recent
 
     def conversation(self, native: str, file: Path | None = None) -> list[dict[str, Any]]:

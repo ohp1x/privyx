@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from pydantic import BaseModel, Field, ValidationError
 
@@ -27,8 +29,20 @@ async def main() -> None:
             {"id": 2, "email": "bob@example.com", "active": False},
         ]
     }
-    app = Privyx(vault={"type": "memory"}, anchor={"secret": ""})
-    masked = await app.masking.mask(json.dumps(original), fmt="json")
+    with TemporaryDirectory() as directory:
+        config = Path(directory) / "privyx.yaml"
+        config.write_text("{}\n", encoding="utf-8")
+        app = Privyx(
+            config=config,
+            detectors={
+                "regex": {"type": "regex", "enabled": True, "builtins": True, "disable": []}
+            },
+            policy={"type": "strict", "allowed": ["EMAIL"]},
+            operator={"type": "pseudonym"},
+            vault={"type": "memory"},
+            anchor={"secret": ""},
+        )
+        masked = await app.masking.mask(json.dumps(original), fmt="json")
     reply = masked.text  # Simulate a model returning the JSON with its tokens intact.
 
     try:

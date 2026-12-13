@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import json
 import sys
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Any
 
 import click
 
-from privyx.cli._options import fail, json_option
+from privyx.cli._options import fail, json_option, report_diagnostics
 
 
 @click.group("config", invoke_without_command=True)
@@ -308,7 +309,8 @@ def lint(as_json: bool) -> None:
     from privyx.core import PrivyxError
 
     try:
-        found = asyncio.run(Privyx().diagnostics.lint())
+        with report_diagnostics() if as_json else nullcontext():
+            found = asyncio.run(Privyx().diagnostics.lint())
     except PrivyxError as exc:
         fail(exc)
     if as_json:
@@ -355,7 +357,8 @@ def routes(as_json: bool) -> None:
     from privyx.security import redact
 
     try:
-        found = Privyx().config.routes()
+        with report_diagnostics() if as_json else nullcontext():
+            found = Privyx().config.routes()
     except PrivyxError as exc:
         fail(exc)
     if as_json:

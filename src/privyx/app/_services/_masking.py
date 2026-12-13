@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from privyx.core import Context, Detection, PrivyxError, Session, SessionNotFoundError
+from privyx.policies import select
 
 if TYPE_CHECKING:
     from privyx.app._privyx import Privyx
@@ -85,8 +86,8 @@ class Masking:
         """
         async with self._app.engine() as engine:
             context = Context()
-            detection = await engine.policy.decide(
-                await engine.detector.detect(text, context), context
+            detection = await select(
+                engine.policy, await engine.detector.detect(text, context), context
             )
         filtered_out = None
         if categories is not None:
@@ -324,7 +325,7 @@ class Inspection:
         context = Context()
         detection = await build_detector(settings.detectors, self._app).detect(text, context)
         if policy:
-            detection = await build_policy(settings, self._app).decide(detection, context)
+            detection = await select(build_policy(settings, self._app), detection, context)
         return detection, context
 
     async def preview(self, text: str, *, policy: bool = True) -> str:
@@ -348,7 +349,7 @@ class Inspection:
         from privyx.app._build import build_detector, build_policy
         from privyx.app._plugins import load_plugins
         from privyx.app._services._diagnostics import is_regex
-        from privyx.core import BUILTIN_ENTITIES
+        from privyx.core import BUILTIN_ENTITIES, FallbackDetection, Span
 
         settings = self._app.settings
         load_plugins(settings, self._app)
@@ -359,7 +360,9 @@ class Inspection:
             return await detector.detect(text, context)
 
         sections = settings.active_detectors
-        found: list[tuple[Any, str]] = []
+        found: list[tuple[Span, str]] = []
+        fallbacks: list[tuple[Span, Span]] = []
+        fallback_reasons: list[tuple[Span, str]] = []
         for name, section in sections.items():
             label = name if name == section.type else f"{name} ({section.type})"
             config = section.model_dump()
@@ -372,8 +375,11 @@ class Inspection:
             if options.decode and options.normalize:
                 decoded = await detect(name, {**config, "normalize": False})
             direct = {(s.start, s.end, s.entity_type) for s in plain.spans}
+            decoded_spans = decoded.spans
+            if isinstance(decoded, FallbackDetection):
+                decoded_spans = decoded_spans + [s for s, _ in decoded.fallbacks]
             hidden = (
-                {(s.start, s.end, s.entity_type) for s in decoded.spans}
+                {(s.start, s.end, s.entity_type) for s in decoded_spans}
                 if options.decode
                 else set()
             )
@@ -394,20 +400,30 @@ class Inspection:
                     },
                 )
                 by_terms = {(s.start, s.end, s.entity_type) for s in alone.spans}
-            for s in detection.spans:
+
+            described = [(s, found) for s in detection.spans]
+            if isinstance(detection, FallbackDetection):
+                fallbacks.extend(detection.fallbacks)
+                described.extend((s, fallback_reasons) for s, _ in detection.fallbacks)
+            for s, descriptions in described:
                 where = (s.start, s.end, s.entity_type)
                 merged = where in by_terms and s.entity_type in both
                 reason = f"{label}: {_origin(regex, options, s.entity_type, merged)}"
                 if where not in direct:
                     reason += ", once joined or decoded" if where in hidden else ", once folded"
-                found.append((s, reason))
+                descriptions.append((s, reason))
 
-        raw = Detection([span for span, _ in found])
+        spans = [span for span, _ in found]
+        raw = FallbackDetection(spans, fallbacks) if fallbacks else Detection(spans)
         chosen = build_policy(settings, self._app) if policy else None
-        kept = await chosen.decide(raw, context) if chosen is not None else raw
+        kept = await select(chosen, raw, context) if chosen is not None else raw
+        if chosen is not None and fallbacks:
+            found.extend(
+                (s, reason) for s, reason in fallback_reasons if s in kept.spans and s not in spans
+            )
         masked = kept.merged(text).spans
         explained = []
-        for span in raw.merged(text).spans:
+        for span in Detection([s for s, _ in found]).merged(text).spans:
             # Overlapping spans of one pattern give the same reason.
             reasons = list(dict.fromkeys(r for part, r in found if _overlap(part, span)))
             # The masked spans lie within the shown ones: the policy only drops spans.

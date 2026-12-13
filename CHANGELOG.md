@@ -20,10 +20,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - **CLI:** `privyx config explain` shows the source of a group supplied by a single config file in both text and JSON
 - **CLI:** `privyx doctor` counts all registered plugin components, including agents, dialects, features, and secret resolvers
+- **CLI:** send startup messages from plugins and their child processes to stderr when `detect`, `config lint`, or `config routes` writes a JSON report
+- **Python:** restore the four-field result of `app.config.routes()`
+- **MCP:** keep the last ten displayable events in file order even if the trail is truncated during an `audit-tail` read
+- **Examples:** demonstrate Pydantic validation after restoration with dedicated masking settings
 
 ### Security
 
 - **Detection:** with `decode: true`, mask URL passwords when percent encoding hides their separators while preserving the rest of the URL
+- **Detection:** when a policy rejects a decoded URL credential, reconsider overlapping matches together with all other detections so the policy's limits still apply
 
 ## [0.4.1] - 2026-12-13
 

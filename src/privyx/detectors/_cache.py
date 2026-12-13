@@ -10,7 +10,7 @@ import asyncio
 import hashlib
 from collections import OrderedDict
 
-from privyx.core import Context, Detection, Services
+from privyx.core import Context, Detection, FallbackDetection, Services
 from privyx.detectors._base import Detector
 
 
@@ -90,7 +90,7 @@ class CachedDetector(Detector):
         if cached is not None:
             self._hits += 1
             self._cache.move_to_end(key)
-            return Detection(spans=list(cached.spans))
+            return _copy_detection(cached)
 
         self._misses += 1
         if type(self._inner).detect_sync is not Detector.detect_sync:
@@ -100,7 +100,7 @@ class CachedDetector(Detector):
 
         if detection.cacheable:
             self._store(key, detection)
-        return Detection(spans=list(detection.spans))
+        return _copy_detection(detection)
 
     async def detect(self, text: str, context: Context) -> Detection:
         """Asynchronous detection with LRU cache lookup."""
@@ -109,16 +109,23 @@ class CachedDetector(Detector):
         if cached is not None:
             self._hits += 1
             self._cache.move_to_end(key)
-            return Detection(spans=list(cached.spans))
+            return _copy_detection(cached)
 
         self._misses += 1
         detection = await self._inner.detect(text, context)
         if detection.cacheable:
             self._store(key, detection)
-        return Detection(spans=list(detection.spans))
+        return _copy_detection(detection)
 
     def _store(self, key: bytes, detection: Detection) -> None:
         if self._max_size > 0:
             self._cache[key] = detection
             if len(self._cache) > self._max_size:
                 self._cache.popitem(last=False)
+
+
+def _copy_detection(detection: Detection) -> Detection:
+    spans = list(detection.spans)
+    if isinstance(detection, FallbackDetection):
+        return FallbackDetection(spans, detection.fallbacks)
+    return Detection(spans)

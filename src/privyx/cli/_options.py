@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import os
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import ExitStack, contextmanager, redirect_stdout
 from pathlib import Path
 from typing import Any, NoReturn
 
@@ -66,6 +67,22 @@ def fail(exc: Exception) -> NoReturn:
 def json_option[F: Callable[..., Any]](fn: F) -> F:
     """``--json``: write the data as JSON, for a program to read."""
     return click.option("--json", "as_json", is_flag=True, help="Write the result as JSON.")(fn)
+
+
+@contextmanager
+def report_diagnostics() -> Iterator[None]:
+    """Send plugin output to stderr while preparing a JSON report."""
+    # A child process inherits fd 1 even when Click replaces sys.stdout.
+    sys.stdout.flush()
+    with ExitStack() as stack:
+        inheritable = os.get_inheritable(1)
+        saved = os.dup(1)
+        stack.callback(os.close, saved)
+        os.dup2(2, 1)
+        stack.callback(os.dup2, saved, 1, inheritable=inheritable)
+        stack.callback(sys.stdout.flush)
+        with redirect_stdout(sys.stderr):
+            yield
 
 
 def interrupt(signum: int, frame: Any) -> NoReturn:

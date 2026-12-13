@@ -120,6 +120,8 @@ inside (`API_KEY`, `EMAIL`). For URL-escaped text, Privyx decodes ASCII escapes
 in a single pass and masks only the value as written. This includes URL
 passwords when the pass reveals the URL separators. Restoring the password
 preserves its original escapes and the rest of the URL.
+If a policy excludes the preferred classification, masking can still use an
+overlapping match of a type that the policy allows.
 Blobs over 64 KiB are not decoded, and a scan decodes at most
 1,000,000 characters in all, so the cost stays bounded; it is still extra work on
 every request, which is why it is off by default.
