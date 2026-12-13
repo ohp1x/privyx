@@ -334,7 +334,8 @@ def _count(n: int, noun: str) -> str:
 
 
 @config.command("routes")
-def routes() -> None:
+@json_option
+def routes(as_json: bool) -> None:
     """Show which request paths are masked, and with which wire schema."""
     from privyx.app import Privyx
     from privyx.core import PrivyxError
@@ -344,6 +345,14 @@ def routes() -> None:
         found = Privyx().config.routes()
     except PrivyxError as exc:
         fail(exc)
+    if as_json:
+        report = {
+            "mode": found.mode,
+            "routes": [{"path": path, "dialect": kind} for path, kind in found.routes.items()],
+            "other": found.other_action,
+        }
+        click.echo(json.dumps(report, indent=2))
+        return
     click.echo(f"Mode: {found.mode}  Upstream: {redact(found.upstream, 'url')}")
     click.echo("")
     width = max(len("PATH"), *(len(p) for p in found.routes)) if found.routes else len("PATH")

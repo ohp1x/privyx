@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- **CLI:** add `config routes --json` so scripts can compare effective masking routes and the action for unlisted paths without exposing the upstream URL
+
 ## [0.4.1] - 2026-12-13
 
 ### Changed

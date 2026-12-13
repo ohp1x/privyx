@@ -73,6 +73,7 @@ class Routes:
     upstream: str
     routes: dict[str, str]
     other: str
+    other_action: str
 
 
 class Config:
@@ -270,12 +271,17 @@ class Config:
         proxy = settings.proxy
         table = masked_routes(self._app, settings)
         if proxy.mode == "gateway":
-            other = "404"
+            other_action = "404"
         elif proxy.passthrough_unknown:
-            other = "forwarded unchanged, without masking"
+            other_action = "forward"
         else:
-            other = "refused with 403 (proxy.passthrough_unknown is off)"
-        return Routes(proxy.mode, resolve_base_url(settings), table, other)
+            other_action = "403"
+        other = {
+            "404": "404",
+            "forward": "forwarded unchanged, without masking",
+            "403": "refused with 403 (proxy.passthrough_unknown is off)",
+        }[other_action]
+        return Routes(proxy.mode, resolve_base_url(settings), table, other, other_action)
 
     def _target(self, scope: str, file: Path | None) -> Path:
         """The file a change goes to.
