@@ -119,11 +119,10 @@ from `app.masking.mask` and pass it to `app.masking.unmask` with `fmt="json"`
 before calling `model_validate_json`.
 
 This example uses a separate config file and sets its own email masking
-rules. Other environment settings, such as a custom token format, still
-apply. The demonstration uses tokens that fail email validation and
-simulates the reply without calling a provider. After restoration, strict
-validation accepts the original contacts, including their integer IDs and
-boolean statuses.
+rules. Its `token.format` takes precedence over `PRIVYX_TOKEN__FORMAT` and
+makes both email fields in the simulated reply fail validation. After
+restoration, strict validation accepts the original contacts, including
+their integer IDs and boolean statuses.
 
 ```python
 --8<-- "examples/structured_output.py"

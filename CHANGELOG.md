@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- **Examples:** keep the structured output example working with an email-shaped token format in the environment
+
 ## [0.4.2] - 2026-12-13
 
 ### Added
