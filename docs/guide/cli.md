@@ -766,15 +766,14 @@ the report shows the required prefix. Privyx returns `404` for paths outside
 that prefix before matching routes, even when the table lists the path or
 passthrough is enabled. For example, `/v1` and `/v1/models` are within the
 prefix `/v1`. `/v10/models` is outside it. Route matching uses the original
-request path.
+request path. When the prefix restriction is active, the JSON includes
+`strip_prefix` and `other` applies only to unlisted paths within that prefix.
 
 Use `--json` to compare effective masking routes in scripts. It writes one
 object with the proxy `mode`, an ordered list of `path` and `dialect` pairs
 (including wildcard routes supplied by plugins), and the `other` action for
 unlisted paths. In transparent mode, `other` is `"forward"` when passthrough is
 enabled and `"403"` when it is disabled. In gateway mode it is always `"404"`.
-When a prefix restriction is active, the JSON includes `strip_prefix` and
-`other` applies only to unlisted paths within that prefix.
 The JSON omits the upstream URL. If the config fails to load, the command
 exits with status 1 and writes the error to stderr.
 
