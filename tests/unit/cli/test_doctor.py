@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib
+import json
 import os
 import sqlite3
 from pathlib import Path
@@ -23,6 +24,103 @@ def isolated(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
             monkeypatch.delenv(key)
     monkeypatch.setenv("PRIVYX_NO_DISCOVERY", "1")
     monkeypatch.chdir(tmp_path)
+
+
+MIXED_PLUGIN = """
+from privyx.agents import Agent
+from privyx.anchors import HMACAnchor
+from privyx.detectors import RegexDetector
+from privyx.dialects import Dialect
+from privyx.features import Feature
+from privyx.operators import RedactOperator
+from privyx.policies import StrictPolicy
+from privyx.providers import GenericProvider
+from privyx.secrets import SecretResolver
+from privyx.vaults import MemoryVault
+
+
+class ExampleResolver(SecretResolver):
+    name = "example"
+
+    def resolve(self, reference, path):
+        raise AssertionError("the example resolver should not be used")
+
+
+def setup(app):
+    for base in (
+        Agent,
+        HMACAnchor,
+        RegexDetector,
+        Dialect,
+        Feature,
+        RedactOperator,
+        StrictPolicy,
+        GenericProvider,
+        MemoryVault,
+    ):
+        app.add(type("Example", (base,), {"name": "example"}))
+    app.add(ExampleResolver)
+    app.add(type("SecondDetector", (RegexDetector,), {"name": "second"}))
+"""
+
+LISTENER_PLUGIN = """
+from privyx.events import AppStarting
+
+
+def setup(app):
+    @app.on(AppStarting)
+    async def ready(event):
+        pass
+"""
+
+
+@pytest.mark.parametrize("source", [MIXED_PLUGIN, LISTENER_PLUGIN], ids=["mixed", "listener"])
+def test_doctor_counts_the_components_plugin_list_shows(tmp_path: Path, source: str) -> None:
+    plugin = tmp_path / "example_plugin.py"
+    plugin.write_text(source, encoding="utf-8")
+    config = tmp_path / "config.yaml"
+    config.write_text(f"plugins:\n  paths: [{plugin}]\n", encoding="utf-8")
+    runner = CliRunner()
+    args = ["-c", str(config)]
+
+    listed = runner.invoke(cli, [*args, "plugin", "list", "--json"])
+    diagnostic = runner.invoke(cli, [*args, "doctor", "--json"])
+    shown = runner.invoke(cli, [*args, "doctor"])
+
+    for result in (listed, diagnostic, shown):
+        assert result.exit_code == 0, result.output
+    inventory = json.loads(listed.stdout)
+    assert inventory["loaded"] == [["plugins.paths", str(plugin)]]
+    components = [(item["kind"], item["name"]) for item in inventory["components"]]
+    check = next(item for item in json.loads(diagnostic.stdout) if item["name"] == "plugins")
+    assert check["ok"] is True
+    assert f"✓ plugins: {check['message']}" in shown.stdout
+
+    if source == LISTENER_PLUGIN:
+        assert components == []
+        assert check["message"] == f"paths {[str(plugin)]} loaded no components"
+    else:
+        assert {kind for kind, _ in components} == {
+            "agent",
+            "anchor",
+            "detector",
+            "dialect",
+            "feature",
+            "operator",
+            "policy",
+            "provider",
+            "secret",
+            "vault",
+        }
+        assert len(components) == 11
+        count, summary = check["message"].split(" — ")
+        assert count == f"{len(components)} plugin(s)"
+        families: dict[str, list[str]] = {}
+        for kind, name in components:
+            families.setdefault(kind, []).append(name)
+        assert summary == ", ".join(
+            f"{kind}: {', '.join(names)}" for kind, names in families.items()
+        )
 
 
 def test_doctor_redacts_url_credentials(tmp_path: Path) -> None:
@@ -231,8 +329,6 @@ def test_doctor_closes_vaults_when_cleanup_fails(
 def test_doctor_never_sends_configured_terms_to_llm(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mixed: bool, allowed: str
 ) -> None:
-    import json
-
     import yaml
 
     term = "apollo-private"

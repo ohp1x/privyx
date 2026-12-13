@@ -469,6 +469,7 @@ Show what the configured detector and policy find in a text.
 
 ```bash
 privyx detect [--transform] [--no-policy] [--explain] TEXT...
+privyx detect --json [--no-policy] TEXT...
 privyx detect --entity NAME
 privyx detect --pattern REGEX
 echo "mail alice@example.com" | privyx detect --stdin
@@ -480,8 +481,29 @@ echo "mail alice@example.com" | privyx detect --stdin
 | `--policy` / `--no-policy` | Apply the configured policy (default) or show every detection. |
 | `--explain` | For each span, the detector and rule that found it (a built-in pattern, your `patterns`, or your `terms`) and whether the policy masks all of it, part of it, or none. |
 | `--stdin` | Read the text from standard input. |
+| `--json` | Write one JSON object to stdout with each finding's `start`, `end`, and `category`. The detected text is omitted. |
 | `--entity NAME` | Check the regex of this entity instead of detecting: the configured one, or a built-in such as `EMAIL`. |
 | `--pattern REGEX` | Check this regex instead of detecting, for one you are writing. |
+
+```console
+$ printf '%s\n' '😀 mail ana@example.com' | privyx detect --stdin --json
+{
+  "findings": [
+    {
+      "start": 7,
+      "end": 22,
+      "category": "EMAIL"
+    }
+  ]
+}
+```
+
+Offsets count Unicode code points from zero, with an exclusive `end`. Multiple
+text arguments are joined with a single space. A successful scan exits with
+status 0 and returns `{"findings": []}` when there are no findings. `--no-policy`
+includes findings the policy would filter out. `--json` is incompatible with
+`--transform`, `--explain`, `--entity`, and `--pattern`. Configuration errors exit
+with status 1 and usage errors with status 2, both with diagnostics on stderr.
 
 `--entity` and `--pattern` take no text and cannot be combined. They report
 whether the regex can backtrack catastrophically, and how fast it scans
@@ -569,6 +591,9 @@ reads that file, or checks that it can be created, without creating it. The `rou
 and the disposition of unlisted paths. Passthrough prints a warning; invalid
 routes fail. Exits with a non-zero status if any check fails. `--json` writes
 the checks as a JSON list instead, each with its `name`, `ok`, and `message`.
+
+The `plugins` check counts the registered non-built-in components and lists
+their names by kind, matching the component inventory in [`privyx plugin list`](#privyx-plugin).
 
 Configuration is loaded once per invocation, including password-manager
 references, and all checks use the same settings. A later invocation reads
@@ -658,6 +683,9 @@ $ privyx config get server.port
 Print a setting's value, the layer it comes from, its default, and the
 environment variable that sets it, with the older names of that variable. `--json`
 writes the same fields as a JSON object.
+
+For a group, `source` lists the layers that supplied its effective values, in
+alphabetical order when there are several.
 
 ```console
 $ privyx config explain server.port
