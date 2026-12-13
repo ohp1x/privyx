@@ -10,7 +10,8 @@ from unittest import mock
 import pytest
 
 from privyx.app._build import build_detector
-from privyx.core import Context
+from privyx.core import Context, Span
+from privyx.detectors import RegexDetector
 from privyx.detectors import _decode as decode
 
 KEY = "sk-" + "proj-Zq7Xw2Lp9Rt4Vb6Nm1Kc8Hd3"
@@ -50,6 +51,68 @@ def test_url_encoding_masks_only_the_value() -> None:
     escaped = urllib.parse.quote(EMAIL)
     text = f"GET https://app.example/?email={escaped}&page=2"
     assert _found(text) == [("EMAIL", escaped)]
+
+
+@pytest.mark.parametrize("decode_enabled", [False, True])
+@pytest.mark.parametrize(
+    ("prefix", "value", "separator", "raw_email"),
+    [
+        ("https://alice:", "canary", "@", None),
+        ("https://alice:", "can%61ry", "@", None),
+        ("https://alice:", "can%2Fry", "@", None),
+        ("https://alice:", "can%20ry", "@", None),
+        ("https%3A%2F%2Falice%3A", "canary", "%40", None),
+        ("https%3a%2f%2falice%3a", "can%61ry", "%40", None),
+        ("https%3A%2F%2Falice%3A", "can%2540ry", "%40", None),
+        ("https://alice:", "canary", "%40", None),
+        ("https://alice%3A", "canary", "@", "alice%3Acanary@db.example"),
+        ("https%3A%2F%2Falice:", "can%61ry", "@", "can%61ry@db.example"),
+    ],
+)
+def test_url_credentials_keep_original_password_offsets(
+    decode_enabled: bool, prefix: str, value: str, separator: str, raw_email: str | None
+) -> None:
+    before = f"café {prefix}"
+    text = f"{before}{value}{separator}db.example/path?mode=read%20only"
+    if decode_enabled or (prefix == "https://alice:" and separator == "@"):
+        expected = [Span(len(before), len(before) + len(value), "URL_CREDENTIAL", value)]
+    elif raw_email:
+        start = text.index(raw_email)
+        expected = [Span(start, start + len(raw_email), "EMAIL", raw_email)]
+    else:
+        expected = []
+    found = RegexDetector(decode=decode_enabled).detect_sync(text, Context())
+    assert found.merged(text).spans == expected
+
+
+def test_url_with_an_encoded_query_address_has_no_password() -> None:
+    escaped = "ana%40example.com"
+    text = f"https://example.com:8080?to={escaped} https://alice%3Acanary@db.example"
+    assert _found(text) == [("EMAIL", escaped), ("URL_CREDENTIAL", "canary")]
+
+
+def test_custom_url_credential_pattern_keeps_its_decoding_behavior() -> None:
+    detector = RegexDetector(decode=True, patterns={"URL_CREDENTIAL": r"^account:(?P<value>\w+)"})
+    text = "account%3Acanary"
+    assert detector.detect_sync(text, Context()).spans == []
+
+
+def test_custom_email_pattern_still_detects_a_url_host() -> None:
+    detector = RegexDetector(decode=True, patterns={"EMAIL": r"canary@db\.example"})
+    text = "https://alice%3Acanary@db.example"
+    found = detector.detect_sync(text, Context())
+    assert [(s.entity_type, s.text) for s in found.spans] == [
+        ("EMAIL", "canary@db.example"),
+        ("URL_CREDENTIAL", "canary"),
+    ]
+
+
+def test_encoded_url_password_uses_the_decode_budget(monkeypatch: pytest.MonkeyPatch) -> None:
+    text = "https%3A%2F%2Falice%3Acanary%40db.example"
+    monkeypatch.setattr(decode, "MAX_DECODED", len(text) - 1)
+    assert _found(text) == []
+    monkeypatch.setattr(decode, "MAX_DECODED", len(text))
+    assert _found(text) == [("URL_CREDENTIAL", "canary")]
 
 
 @pytest.mark.parametrize(
