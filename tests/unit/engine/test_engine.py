@@ -39,6 +39,54 @@ async def test_transform_then_restore_roundtrip() -> None:
     assert restored.text == text
 
 
+@pytest.mark.parametrize("decode_enabled", [False, True])
+@pytest.mark.parametrize(
+    ("prefix", "value", "suffix", "expected_raw"),
+    [
+        ("https://alice:", "canary", "@db.example/path?mode=read", ("URL_CREDENTIAL", "canary")),
+        (
+            "https://alice:",
+            "can%61ry",
+            "@db.example/path?mode=read",
+            ("URL_CREDENTIAL", "can%61ry"),
+        ),
+        ("https%3A%2F%2Falice%3A", "canary", "%40db.example%2Fpath", None),
+        ("https%3a%2f%2falice%3a", "can%2540ry", "%40db.example%2fpath", None),
+        ("https://alice%3A", "canary", "@db.example/path", ("EMAIL", "alice%3Acanary@db.example")),
+        ("https%3A%2F%2Falice:", "can%61ry", "@db.example", ("EMAIL", "can%61ry@db.example")),
+    ],
+)
+async def test_transform_then_restore_url_password(
+    decode_enabled: bool, prefix: str, value: str, suffix: str, expected_raw: tuple[str, str] | None
+) -> None:
+    engine = PrivacyEngine(
+        detector=RegexDetector(decode=decode_enabled),
+        policy=DefaultPolicy(),
+        operator=PseudonymOperator(),
+        vault=MemoryVault(),
+    )
+    before, after = f"café {prefix}", f"{suffix} ready"
+    text = f"{before}{value}{after}"
+    session = await engine.get_or_create_session()
+    transformed = await engine.transform(text, session=session)
+    expected = ("URL_CREDENTIAL", value) if decode_enabled else expected_raw
+    if expected:
+        entity, original = expected
+        start = text.index(original)
+        end = start + len(original)
+        (replacement,) = transformed.transformations
+        assert replacement.entity_type == entity
+        assert (replacement.start, replacement.end) == (start, end)
+        assert replacement.original == original
+        assert transformed.text == text[:start] + replacement.replacement + text[end:]
+    else:
+        assert transformed.transformations == []
+        assert transformed.text == text
+
+    restored = await engine.restore(transformed.text, session.session_id)
+    assert restored.text == text
+
+
 @pytest.mark.asyncio
 async def test_consistent_pseudonym_for_same_value() -> None:
     engine = PrivacyEngine(
