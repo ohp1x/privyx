@@ -423,21 +423,11 @@ async def _status(app: Privyx) -> str:
 
 
 def _audit_tail(app: Privyx) -> str:
-    from collections import deque
-
-    from privyx.events import record_line
-
-    if not app.audit.enabled:
+    audit = app.audit
+    if not audit.enabled:
         return "The Privyx audit trail is off (features.audit.enabled is false)."
-    recent: deque[str] = deque(maxlen=_TAIL)
     try:
-        for record in app.audit.records():
-            # A line that is not a record is left out, not shown as written.
-            if record is not None:
-                with contextlib.suppress(Exception):
-                    recent.append(record_line(record))
-    except FileNotFoundError:
-        pass
+        recent = audit._tail_lines(_TAIL)
     except OSError as exc:
         return f"The Privyx audit trail cannot be read ({exc.strerror or type(exc).__name__})."
     if not recent:
