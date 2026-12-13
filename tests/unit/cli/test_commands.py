@@ -62,8 +62,8 @@ def counters(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_detect_reports_spans(runner: CliRunner) -> None:
     result = runner.invoke(cli, ["detect", f"mail {EMAIL}"])
     assert result.exit_code == 0
-    assert "EMAIL" in result.output
-    assert EMAIL in result.output
+    assert result.stdout == f"     5:22    EMAIL             {EMAIL!r}\n"
+    assert result.stderr == ""
 
 
 def test_detect_transform_shows_an_anchored_token_by_default(runner: CliRunner) -> None:
@@ -103,18 +103,98 @@ def test_detect_applies_policy(runner: CliRunner, tmp_path: Path) -> None:
 def test_detect_without_text_exits_nonzero(runner: CliRunner) -> None:
     result = runner.invoke(cli, ["detect"])
     assert result.exit_code == 1
+    assert result.stdout == "Usage: privyx detect [--stdin] <text>\n"
+    assert result.stderr == ""
 
 
-def test_detect_reports_bad_config(runner: CliRunner, tmp_path: Path) -> None:
+@pytest.mark.parametrize("options", [[], ["--json"]], ids=["text", "json"])
+def test_detect_reports_bad_config(runner: CliRunner, tmp_path: Path, options: list[str]) -> None:
     config = tmp_path / "c.yaml"
     config.write_text(
         'detectors:\n  regex:\n    patterns:\n      BAD: "([unclosed"\n', encoding="utf-8"
     )
 
-    result = runner.invoke(cli, ["-c", str(config), "detect", "text"])
+    result = runner.invoke(cli, ["-c", str(config), "detect", *options, "text"])
 
     assert result.exit_code == 1
-    assert "Error:" in result.output
+    assert result.stdout == ""
+    assert "Error: invalid regex for entity 'BAD'" in result.stderr
+
+
+def test_detect_json_reports_unicode_offsets_without_values_or_vault(
+    runner: CliRunner, sqlite_config: Path
+) -> None:
+    result = runner.invoke(cli, ["-c", str(sqlite_config), "detect", "--json", "😀", "mail", EMAIL])
+
+    assert result.exit_code == 0
+    assert result.stderr == ""
+    assert json.loads(result.stdout) == {"findings": [{"start": 7, "end": 24, "category": "EMAIL"}]}
+    assert not (sqlite_config.parent / "privyx.db").exists()
+
+
+@pytest.mark.parametrize(
+    ("text", "findings"),
+    [
+        ("", []),
+        ("ordinary text\n", []),
+        (
+            f"😀\nmail {EMAIL}\nmail bob@example.com\n",
+            [
+                {"start": 7, "end": 24, "category": "EMAIL"},
+                {"start": 30, "end": 45, "category": "EMAIL"},
+            ],
+        ),
+    ],
+)
+def test_detect_json_reads_stdin(
+    runner: CliRunner, text: str, findings: list[dict[str, int | str]]
+) -> None:
+    result = runner.invoke(cli, ["detect", "--stdin", "--json"], input=text)
+
+    assert result.exit_code == 0
+    assert result.stderr == ""
+    assert json.loads(result.stdout) == {"findings": findings}
+
+
+def test_detect_json_applies_policy_unless_disabled(runner: CliRunner, tmp_path: Path) -> None:
+    config = tmp_path / "c.yaml"
+    config.write_text(
+        "detectors:\n  regex:\n    terms: {PROJECT: [apollo]}\n"
+        "policy:\n  type: strict\n  allowed: [EMAIL]\n",
+        encoding="utf-8",
+    )
+    args = ["-c", str(config), "detect", "--json", f"apollo mail {EMAIL}"]
+    filtered = runner.invoke(cli, args)
+    unfiltered = runner.invoke(cli, [*args, "--no-policy"])
+
+    email = {"start": 12, "end": 29, "category": "EMAIL"}
+    assert filtered.exit_code == unfiltered.exit_code == 0
+    assert filtered.stderr == unfiltered.stderr == ""
+    assert json.loads(filtered.stdout) == {"findings": [email]}
+    assert json.loads(unfiltered.stdout) == {
+        "findings": [{"start": 0, "end": 6, "category": "PROJECT"}, email]
+    }
+
+
+@pytest.mark.parametrize(
+    "options",
+    [["--transform", "text"], ["--explain", "text"], ["--pattern", "[a-z]"], ["--entity", "EMAIL"]],
+)
+def test_detect_json_rejects_incompatible_options(runner: CliRunner, options: list[str]) -> None:
+    result = runner.invoke(cli, ["detect", "--json", *options])
+
+    assert result.exit_code == 2
+    assert result.stdout == ""
+    assert "--json cannot be combined with" in result.stderr
+    assert options[0] in result.stderr
+
+
+def test_detect_json_requires_text_or_stdin(runner: CliRunner) -> None:
+    result = runner.invoke(cli, ["detect", "--json"])
+
+    assert result.exit_code == 2
+    assert result.stdout == ""
+    assert "Provide text or use --stdin" in result.stderr
 
 
 def test_detect_explain_names_the_detector_and_the_policy(
@@ -394,6 +474,74 @@ def test_lint_skips_detectors_it_cannot_run_offline(runner: CliRunner, tmp_path:
     assert code == 1
     assert "Not checked: detector llm (llm)" in groups
     assert "'DB_JOHN'" in groups["Set detectors.regex.underscore_separates_words: true"]
+
+
+@pytest.mark.parametrize(
+    ("config", "exit_code", "counts"),
+    [
+        pytest.param("{}\n", 0, {}, id="empty-config"),
+        pytest.param(
+            "detectors:\n  regex: false\n  offline: {type: llm}\n",
+            0,
+            {"checked": 0, "unchecked": 1, "spellings": 0, "samples": 0},
+            id="no-regex",
+        ),
+        pytest.param(
+            "detectors:\n  regex:\n    terms:\n      PROJECT: [apollo]\n",
+            1,
+            {"terms": 1, "spellings": 13, "leaks": 2},
+            id="findings",
+        ),
+        pytest.param(
+            "detectors:\n  regex:\n    decode: true\n    normalize: true\n"
+            "    terms:\n      PROJECT: [xz]\n  offline: {type: llm}\n",
+            0,
+            {"unchecked": 1, "warnings": 1, "terms": 1, "spellings": 13},
+            id="short-term-warning",
+        ),
+    ],
+)
+def test_lint_json_reports_only_counts(
+    runner: CliRunner, tmp_path: Path, config: str, exit_code: int, counts: dict[str, int]
+) -> None:
+    path = tmp_path / "c.yaml"
+    path.write_text(config, encoding="utf-8")
+
+    result = runner.invoke(cli, ["-c", str(path), "config", "lint", "--json"])
+
+    assert result.exit_code == exit_code, result.output
+    assert result.stderr == ""
+    report = json.loads(result.stdout)
+    assert report == {
+        "checked": 1,
+        "unchecked": 0,
+        "warnings": 0,
+        "terms": 0,
+        "spellings": 8,
+        "samples": 4,
+        "leaks": 0,
+        **counts,
+    }
+    assert all(type(count) is int for count in report.values())
+
+
+def test_lint_json_invalid_config_writes_only_to_stderr(runner: CliRunner, tmp_path: Path) -> None:
+    path = tmp_path / "c.yaml"
+    path.write_text("server:\n  port: invalid\n", encoding="utf-8")
+
+    result = runner.invoke(cli, ["-c", str(path), "config", "lint", "--json"])
+
+    assert result.exit_code == 1
+    assert result.stdout == ""
+    assert "invalid setting 'server.port'" in result.stderr
+
+
+def test_lint_json_rejects_unknown_options(runner: CliRunner) -> None:
+    result = runner.invoke(cli, ["config", "lint", "--json", "--unknown"])
+
+    assert result.exit_code == 2
+    assert result.stdout == ""
+    assert "No such option '--unknown'" in result.stderr
 
 
 # --------------------------------------------------------------------------
