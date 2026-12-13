@@ -60,6 +60,14 @@ uvx --from privyx==0.3.5 privyx config migrate your.yaml
 uvx --from privyx==0.3.5 privyx config migrate your.yaml --write
 ```
 
+If `your.yaml` uses `include`, select it with `-c` to migrate the full
+config chain:
+
+```bash
+uvx --from privyx==0.3.5 privyx -c your.yaml config migrate
+uvx --from privyx==0.3.5 privyx -c your.yaml config migrate --write
+```
+
 Review any keys the command leaves for manual migration. Replace the old
 `hash` operator with `pseudonym` and an `anchor.secret` (use `auto` to
 create a local key). This issues different IDs for new tokens. The reserved

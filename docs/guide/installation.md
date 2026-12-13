@@ -156,6 +156,10 @@ changing a config file.
 
 ## Upgrade
 
+If you are upgrading from 0.2 or 0.3 to 0.4, follow the
+[migration steps](upgrading.md#from-02-or-03-to-04) for your config and
+scripts before upgrading.
+
 === "pip"
 
     ```bash
@@ -180,9 +184,15 @@ changing a config file.
     docker pull ohp1x/privyx
     ```
 
+After upgrading, validate your config and check that its components work:
+
+```bash
+privyx -c your.yaml config validate
+privyx -c your.yaml doctor
+```
+
 The [changelog](https://github.com/ohp1x/privyx/blob/main/CHANGELOG.md) lists
-what each release changed. See [Upgrading](upgrading.md) for the version and
-deprecation policies, planned 0.2 defaults, and how to retain previous behavior.
+what each release changed.
 
 ## Next steps
 

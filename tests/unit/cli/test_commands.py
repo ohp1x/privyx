@@ -2604,6 +2604,94 @@ def test_mask_continues_an_existing_map_instead_of_overwriting_it(
     assert sorted(mapping.values()) == [EMAIL, "bob@example.com"]
 
 
+@pytest.mark.parametrize("layered", [False, True], ids=["single-file", "with-include"])
+def test_migrated_config_restores_and_extends_a_map_from_0_3_5(
+    runner: CliRunner, tmp_path: Path, layered: bool
+) -> None:
+    # Output of 0.3.5 config migrate for the main settings, with a fixed test anchor.
+    config = tmp_path / "your.yaml"
+    settings_file = tmp_path / "base.yaml" if layered else config
+    port = 8124 if layered else 8123
+    settings_file.write_text(
+        f"server:\n  port: {port}\n"
+        "detectors:\n  regex:\n    terms:\n      PROJECT:\n      - apollo\n"
+        "anchor:\n  secret: example-anchor\n"
+        "operator:\n  type: pseudonym\n  id_length: 12\n"
+        "token: {}\n",
+        encoding="utf-8",
+    )
+    options = ["-c", str(config)]
+    if layered:
+        config.write_text(
+            "include: base.yaml\n"
+            "presets:\n  quiet:\n    log:\n      level: error\n"
+            "agents:\n  helper:\n    command: example-agent\n"
+            "    env_vars:\n    - OPENAI_BASE_URL\n    presets:\n    - quiet\n"
+            "    privyx:\n      server:\n        host: 127.0.0.2\n    type: env\n",
+            encoding="utf-8",
+        )
+        result = runner.invoke(cli, [*options, "run", "--dry-run", "--port", "8177", "helper"])
+        assert result.exit_code == 0, result.output
+        assert "Type: env" in result.stdout
+        assert "Proxy: http://127.0.0.2:8177" in result.stdout
+        assert 'log.level = "error" [presets.quiet]' in result.stdout
+        options += ["--preset", "quiet"]
+
+    for command in (["config", "validate"], ["doctor"]):
+        result = runner.invoke(cli, [*options, *command])
+        assert result.exit_code == 0, result.output
+    result = runner.invoke(cli, [*options, "config", "show"])
+    assert result.exit_code == 0, result.output
+    settings = json.loads(result.stdout)
+    assert settings["server"]["port"] == port
+    assert settings["operator"]["id_length"] == 12
+    assert settings["detectors"]["regex"]["terms"] == {"PROJECT": ["***"]}
+    if layered:
+        assert settings["log"]["level"] == "error"
+
+    # Output of 0.3.5 mask --map, with fixed session metadata.
+    email_token = "<PRIVYX_EMAIL_2D0CFCD3AAC0>"
+    project_token = "<PRIVYX_PROJECT_449892E81228>"
+    old_text = f"{EMAIL} works on apollo"
+    old_masked = f"{email_token} works on {project_token}"
+    old_mapping = {email_token: EMAIL, project_token: "apollo"}
+    map_path = tmp_path / "map.json"
+    map_path.write_text(
+        json.dumps(
+            {
+                "session_id": "ses_0000000000000001",
+                "mapping": old_mapping,
+                "created_at": 1.0,
+                "updated_at": 2.0,
+                "metadata": {},
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    restored = runner.invoke(cli, [*options, "unmask", "--map", str(map_path), old_masked])
+    assert restored.exit_code == 0, restored.output
+    assert restored.stdout.strip() == old_text
+    fresh = runner.invoke(cli, [*options, "mask", "--map", str(tmp_path / "fresh.json"), old_text])
+    assert fresh.exit_code == 0, fresh.output
+    assert fresh.stdout.strip() == old_masked
+
+    new_text = "bob@example.com"
+    new_masked = "<PRIVYX_EMAIL_FF1E6F12A642>"
+    extended = runner.invoke(cli, [*options, "mask", "--map", str(map_path), new_text])
+    assert extended.exit_code == 0, extended.output
+    assert extended.stdout.strip() == new_masked
+    assert json.loads(map_path.read_text(encoding="utf-8"))["mapping"] == {
+        **old_mapping,
+        new_masked: new_text,
+    }
+    restored = runner.invoke(
+        cli, [*options, "unmask", "--map", str(map_path), f"{old_masked}\n{new_masked}"]
+    )
+    assert restored.exit_code == 0, restored.output
+    assert restored.stdout.strip() == f"{old_text}\n{new_text}"
+
+
 def test_mask_creates_the_map_file_owner_only(runner: CliRunner, tmp_path: Path) -> None:
     """The map holds the original values."""
     map_path = tmp_path / "m.json"
