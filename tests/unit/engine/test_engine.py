@@ -106,25 +106,26 @@ async def test_url_password_falls_back_to_an_allowed_detection(
         vault=MemoryVault(),
     )
     # A dummy connection string with a percent-encoded separator.
-    prefix, password, host = "café https://alice%3A", "canary", "@db.example"
-    text = f"{prefix}{password}{host}/path"
+    text = "café https://alice%3Acanary@db.example/path"
     session = await engine.get_or_create_session()
     masked = await engine.transform(text, session=session)
     raw = detector.detect_sync(text, Context()).spans
     assert [s.entity_type for s in raw] == ["URL_CREDENTIAL" if decode else "EMAIL"]
 
     if decode and "URL_CREDENTIAL" in allowed:
-        entity, start, end = "URL_CREDENTIAL", len(prefix), len(prefix) + len(password)
+        entity, original = "URL_CREDENTIAL", "canary"
     elif "EMAIL" in allowed:
-        entity, start, end = "EMAIL", len("café https://"), len(prefix + password + host)
+        entity, original = "EMAIL", "alice%3Acanary@db.example"
     else:
         assert not masked.transformations
         assert masked.text == text
         return
 
     (span,) = masked.transformations
+    start = text.index(original)
+    end = start + len(original)
     assert (span.entity_type, span.start, span.end) == (entity, start, end)
-    assert span.original == text[start:end]
+    assert span.original == original
     assert masked.text == text[:start] + span.replacement + text[end:]
     assert (await engine.restore(masked.text, session.session_id)).text == text
 
