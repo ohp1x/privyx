@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import gc
 import json
 import os
 import shutil
@@ -14,6 +15,7 @@ from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import AsyncGeneratorType, CoroutineType, FrameType, GeneratorType
 from typing import Any
 
 import h11
@@ -493,6 +495,54 @@ async def test_entry_point_preserves_original_url_and_auth(
             assert EMAIL not in text and AUTH not in text and PASSWORD not in text
 
 
+def _dump_asyncio_stacks() -> None:
+    lines = ["Suspended asyncio tasks after 12 seconds:"]
+    for index, task in enumerate(sorted(asyncio.all_tasks(), key=asyncio.Task.get_name), 1):
+        lines.append(f"Task {index}")
+        frames = task.get_stack()
+        awaited: object = task.get_coro()
+        while awaited is not None:
+            frame: FrameType | None
+            if isinstance(awaited, CoroutineType):
+                frame, awaited = awaited.cr_frame, awaited.cr_await
+            elif isinstance(awaited, AsyncGeneratorType):
+                frame, awaited = awaited.ag_frame, awaited.ag_await
+            elif isinstance(awaited, GeneratorType):
+                frame, awaited = awaited.gi_frame, awaited.gi_yieldfrom
+            elif type(awaited).__name__ in {"async_generator_asend", "async_generator_athrow"}:
+                # Async context managers suspend on wrappers without a public
+                # attribute for the generator. Inspect only that reference.
+                awaited = next(
+                    (
+                        ref
+                        for ref in gc.get_referents(awaited)
+                        if isinstance(ref, AsyncGeneratorType)
+                    ),
+                    None,
+                )
+                continue
+            else:
+                break
+            if frame is not None and frame not in frames:
+                frames.append(frame)
+        for frame in frames:
+            lines.append(f"  {frame.f_code.co_name} ({frame.f_code.co_filename}:{frame.f_lineno})")
+    print("\n".join(lines), file=sys.stderr, flush=True)
+
+
+@pytest.fixture
+async def windows_loopback_watchdog() -> AsyncIterator[None]:
+    if sys.platform != "win32":
+        yield
+        return
+    callback = asyncio.get_running_loop().call_later(12, _dump_asyncio_stacks)
+    try:
+        yield
+    finally:
+        callback.cancel()
+
+
+@pytest.mark.usefixtures("windows_loopback_watchdog")
 async def test_concurrent_accounts_and_five_routes(tmp_path: Path) -> None:
     async with (
         _origin(tmp_path / "chat") as chat,
