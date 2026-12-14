@@ -1187,6 +1187,55 @@ async def test_listener_shutdown_closes_active_upstream(tmp_path: Path, pause: s
             await asyncio.gather(task, return_exceptions=True)
 
 
+async def test_listener_sets_tcp_nodelay_before_transport(monkeypatch: pytest.MonkeyPatch) -> None:
+    loop = asyncio.get_running_loop()
+    wrap = loop.connect_accepted_socket
+    options: list[int] = []
+
+    async def record_socket(protocol_factory: Any, sock: socket.socket) -> Any:
+        options.append(sock.getsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY))
+        return await wrap(protocol_factory, sock)
+
+    monkeypatch.setattr(loop, "connect_accepted_socket", record_socket)
+    listener = forward_server.Listener(ForwardConfig(), {}, frozenset(), Egress(), None)
+    async with asyncio.timeout(3), listener.listen(LOOPBACK, 0) as port:
+        reader, writer = await asyncio.open_connection(LOOPBACK, port)
+        try:
+            writer.write(b"CONNECT provider.test:443 HTTP/1.1\r\nHost: provider.test\r\n\r\n")
+            await writer.drain()
+            assert (await reader.read()).startswith(b"HTTP/1.1 407")
+            assert options == [1]
+        finally:
+            writer.close()
+            await writer.wait_closed()
+
+
+async def test_listener_closes_socket_if_tcp_nodelay_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+    set_option = socket.socket.setsockopt
+    rejected: list[socket.socket] = []
+
+    def reject_option(sock: socket.socket, level: int, option: int, value: int) -> None:
+        if (level, option) == (socket.IPPROTO_TCP, socket.TCP_NODELAY):
+            if sock.getsockname()[1] == port:
+                rejected.append(sock)
+                raise OSError("Synthetic TCP_NODELAY failure")
+        set_option(sock, level, option, value)
+
+    monkeypatch.setattr(socket.socket, "setsockopt", reject_option)
+    listener = forward_server.Listener(ForwardConfig(), {}, frozenset(), Egress(), None)
+    async with asyncio.timeout(3), listener.listen(LOOPBACK, 0) as port:
+        reader, writer = await asyncio.open_connection(LOOPBACK, port)
+        try:
+            with suppress(ConnectionResetError):
+                assert await reader.read(1) == b""
+            (accepted,) = rejected
+            assert accepted.fileno() == -1
+        finally:
+            writer.close()
+            with suppress(ConnectionResetError):
+                await writer.wait_closed()
+
+
 async def test_listener_shutdown_closes_client_when_handler_cleanup_stalls(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:

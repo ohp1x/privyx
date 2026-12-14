@@ -253,6 +253,8 @@ class Listener:
             raise RuntimeError("Forward listener failed to accept connections") from None
 
     async def _serve_socket(self, client: _Client) -> None:
+        # connect_accepted_socket does not enable TCP_NODELAY for this socket.
+        client.socket.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         loop = asyncio.get_running_loop()
         reader = asyncio.StreamReader()
         protocol = asyncio.StreamReaderProtocol(reader)
