@@ -171,12 +171,22 @@ blocked. Test each app's proxy credential handling in the profile. Some apps
 can prompt on a 407, while non-interactive services need explicit credential
 configuration.
 
+Automated macOS and Windows loopback tests passed for private CA storage,
+HTTPS Protect, opaque HTTPS Bypass, and plain HTTP Protect. The tests used
+synthetic origins and CA bundles scoped to the test client. Interactive
+system proxy settings, PAC evaluation, authentication prompts, and trust
+stores still need separate verification. [Compatibility workflow run](https://github.com/ohp1x/privyx/actions/runs/49241369639)
+
 | Platform | Steps in a test profile | Verification status |
 | --- | --- | --- |
 | Linux GNOME | Open **Settings → Network → Network Proxy**. Choose **Automatic** and enter the PAC URL, or **Manual** and enter the listener host and port in the HTTP and HTTPS fields. [GNOME proxy settings](https://help.gnome.org/gnome-help/net-proxy.html) | Desktop settings, PAC, and proxy authentication are unverified. |
 | Linux KDE Plasma | Search **System Settings** for **Proxy**. Choose the proxy auto-configuration URL or enter the manual HTTP and HTTPS proxy. Test browser and sandboxed apps separately. CLI programs and daemons may require process environment or explicit proxy configuration. [KDE Proxy Handbook](https://docs.kde.org/stable_kf6/en/kio-extras/kcontrol6/proxy/proxy.pdf) | KDE settings and PAC are unverified. The Linux CLI evidence above uses explicit settings or environment variables. |
-| macOS | Open **System Settings → Network**, choose the active service, then **Details → Proxies**. Enable **Automatic Proxy Configuration** and enter the PAC URL, or set **Web Proxy (HTTP)** and **Secure Web Proxy (HTTPS)** to the loopback listener. Repeat the check on each service you use, such as Wi-Fi and Ethernet. [Apple proxy settings](https://support.apple.com/en-euro/guide/mac-help/mchlp2591/27/mac/27) | System routing, PAC, app authentication, and Keychain trust are unverified. Headless socket tests cannot verify these settings. |
-| Windows | Open **Settings → Network & internet → Proxy**. Use **Use setup script** with the PAC URL, or **Use a proxy server** with the listener address and port. Check exceptions and any separate VPN proxy configuration. [Windows proxy settings](https://support.microsoft.com/en-us/windows/experience/connectivity-networking/use-a-proxy-server-in-windows) | Windows proxy UI, PAC, and app authentication are unverified. HTTPS Protect needs Windows runner evidence for a successful handshake and CA storage checks covering ownership, access controls, and reparse points. Failed CA validation blocks HTTPS Protect. |
+| macOS | Open **System Settings → Network**, choose the active service, then **Details → Proxies**. Enable **Automatic Proxy Configuration** and enter the PAC URL, or set **Web Proxy (HTTP)** and **Secure Web Proxy (HTTPS)** to the loopback listener. Repeat the check on each service you use, such as Wi-Fi and Ethernet. [Apple proxy settings](https://support.apple.com/en-euro/guide/mac-help/mchlp2591/27/mac/27) | Loopback CI passed, including rejection of extended ACLs on the private CA key. System routing, PAC, app authentication prompts, and Keychain trust are unverified. |
+| Windows | Open **Settings → Network & internet → Proxy**. Use **Use setup script** with the PAC URL, or **Use a proxy server** with the listener address and port. Check exceptions and any separate VPN proxy configuration. [Windows proxy settings](https://support.microsoft.com/en-us/windows/experience/connectivity-networking/use-a-proxy-server-in-windows) | Loopback CI passed, including owner-only CA storage, rejection of broad DACLs and ancestor junctions, and encrypted leaf recovery after process exit. Windows proxy UI, WinINet and WinHTTP app behavior, PAC, authentication prompts, and system certificate trust are unverified. |
+
+On affected versions of CPython for Windows, a peer reset can produce an
+`asyncio` Proactor error during socket close. The Windows loopback job
+completed its shutdown and TLS checks on Python 3.12. [CPython issue 160429](https://github.com/python/cpython/issues/160429)
 
 On Windows, check which API and identity send requests. The user settings
 are the ones used by WinINet. A WinHTTP client or service can use separate
