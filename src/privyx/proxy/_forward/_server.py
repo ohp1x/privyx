@@ -7,7 +7,9 @@ import base64
 import hmac
 import json
 import logging
+import os
 import re
+import socket
 import ssl
 from collections.abc import AsyncIterator, Coroutine, Mapping
 from contextlib import asynccontextmanager, suppress
@@ -40,6 +42,7 @@ from privyx.proxy._mask import AUTH_QUERY_PARAMS
 from privyx.proxy._routing import matched_route
 
 _log = logging.getLogger(__name__)
+_SHUTDOWN_TIMEOUT = 2
 _TOKEN = re.compile(rb"[!#$%&'*+.^_`|~0-9A-Za-z-]+\Z")
 _BAD_ESCAPE = re.compile(r"%(?![a-fA-F0-9]{2})")
 _AUTH_HEADERS = {"authorization", "x-api-key", "x-goog-api-key", "cookie"}
@@ -60,6 +63,21 @@ class Certificates(Protocol):
 class Protect:
     routes: dict[str, str]
     pipeline: Pipeline
+
+
+@dataclass(slots=True)
+class _Client:
+    socket: socket.socket
+    transport: asyncio.Transport | None = None
+
+    def close(self) -> None:
+        if self.socket.fileno() == -1:
+            return
+        try:
+            if self.transport is not None:
+                self.transport.abort()
+        finally:
+            self.socket.close()
 
 
 def _headers(message: h11.Request) -> tuple[dict[str, str], frozenset[str]]:
@@ -158,36 +176,89 @@ class Listener:
         self.egress = egress
         self.ca = ca
         self._credential = f"{config.auth.username}:{config.auth.password}".encode("ascii")
-        self._clients: set[asyncio.Task[None]] = set()
-        self._closing = False
 
     @asynccontextmanager
     async def listen(self, host: str, port: int) -> AsyncIterator[int]:
         if host not in {"127.0.0.1", "::1"}:
             raise ValueError("Forward listener requires literal loopback")
-        server = await asyncio.start_server(
-            self._accepted, host, port, backlog=self.config.max_connections
-        )
-        self._closing = False
-        async with server:
-            try:
-                yield int(server.sockets[0].getsockname()[1])
-            finally:
-                self._closing = True
-                server.close()
-                pending = tuple(self._clients)
-                for task in pending:
-                    task.cancel()
-                await asyncio.gather(*pending, return_exceptions=True)
-                await server.wait_closed()
+        family = socket.AF_INET6 if host == "::1" else socket.AF_INET
+        clients: dict[asyncio.Task[None], _Client] = {}
+        # Own the listening socket separately from the accepted transports.
+        with socket.socket(family) as server:
+            if os.name == "posix":
+                server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            server.setblocking(False)
+            server.bind((host, port))
+            server.listen(self.config.max_connections)
+            body_error: Exception | None = None
+            async with asyncio.TaskGroup() as supervisor:
+                accept = supervisor.create_task(self._accept(server, clients))
+                try:
+                    yield int(server.getsockname()[1])
+                except Exception as exc:
+                    # Preserve errors raised by the caller of the context manager.
+                    body_error = exc
+                finally:
+                    accept.cancel()
+                    server.close()
+                    connections = tuple(clients.items())
+                    for task, _ in connections:
+                        task.cancel()
+                    try:
+                        if connections:
+                            _, pending = await asyncio.wait(
+                                [task for task, _ in connections], timeout=_SHUTDOWN_TIMEOUT
+                            )
+                            if pending:
+                                _log.warning(
+                                    "Forward listener shutdown timed out with %d client tasks",
+                                    len(pending),
+                                )
+                    finally:
+                        for _, client in connections:
+                            client.close()
+            if body_error is not None:
+                raise body_error
 
-    def _accepted(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
-        if self._closing or len(self._clients) >= self.config.max_connections:
-            writer.close()
-            return
-        task = asyncio.create_task(self._serve(reader, writer))
-        self._clients.add(task)
-        task.add_done_callback(self._clients.discard)
+    async def _accept(
+        self, server: socket.socket, clients: dict[asyncio.Task[None], _Client]
+    ) -> None:
+        loop = asyncio.get_running_loop()
+
+        def finished(task: asyncio.Task[None]) -> None:
+            # Close even when cancellation prevented the handler from starting
+            # or a transport's close callback failed.
+            clients.pop(task).close()
+            if not task.cancelled() and (error := task.exception()) is not None:
+                _log.warning("Forward client cleanup failed: %s", type(error).__name__)
+
+        try:
+            while True:
+                try:
+                    sock, _ = await loop.sock_accept(server)
+                except (ConnectionResetError, ConnectionAbortedError):
+                    await asyncio.sleep(0)
+                    continue
+                if len(clients) >= self.config.max_connections:
+                    sock.close()
+                else:
+                    client = _Client(sock)
+                    task = loop.create_task(self._serve_socket(client))
+                    clients[task] = client
+                    task.add_done_callback(finished)
+                # An accept can complete immediately with a full backlog.
+                await asyncio.sleep(0)
+        except OSError as exc:
+            _log.error("Forward listener stopped accepting: %s", type(exc).__name__)
+            raise RuntimeError("Forward listener failed to accept connections") from None
+
+    async def _serve_socket(self, client: _Client) -> None:
+        loop = asyncio.get_running_loop()
+        reader = asyncio.StreamReader()
+        protocol = asyncio.StreamReaderProtocol(reader)
+        transport, _ = await loop.connect_accepted_socket(lambda: protocol, client.socket)
+        client.transport = transport
+        await self._serve(reader, asyncio.StreamWriter(transport, protocol, reader, loop))
 
     def _authorized(self, headers: Mapping[str, str], connection: frozenset[str]) -> bool:
         scheme, _, value = headers.get("proxy-authorization", "").partition(" ")

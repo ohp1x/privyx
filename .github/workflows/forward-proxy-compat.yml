@@ -61,7 +61,7 @@ jobs:
             selection+=' and not test_entry_point_preserves_original_url_and_auth'
           fi
           uv run --no-sync pytest -vv -rA --capture=tee-sys \
-            -o xfail_strict=true -o faulthandler_timeout=20 \
+            --log-cli-level=WARNING -o xfail_strict=true -o faulthandler_timeout=20 \
             --junitxml=forward-transport.xml \
             tests/integration/test_forward_proxy.py -k "$selection"
 

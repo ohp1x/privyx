@@ -8,9 +8,10 @@ import gc
 import json
 import os
 import shutil
+import socket
 import ssl
 import sys
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Coroutine
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -26,9 +27,11 @@ import yaml
 from privyx.app import Privyx
 from privyx.app._forward import listening
 from privyx.config import ForwardOrigin
+from privyx.config.schema import ForwardConfig
 from privyx.core import ConfigError, DetectorError
 from privyx.detectors import RegexDetector
 from privyx.events import RequestEnded
+from privyx.proxy._forward import _server as forward_server
 from privyx.proxy._forward._egress import Egress
 from privyx.proxy._forward._io import TLSChannel, read_body, read_head
 
@@ -1232,6 +1235,123 @@ async def test_listener_shutdown_closes_active_upstream(tmp_path: Path, pause: s
             if not task.done():
                 task.cancel()
             await asyncio.gather(task, return_exceptions=True)
+
+
+async def test_listener_shutdown_closes_client_when_handler_cleanup_stalls(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    entered = asyncio.Event()
+    release = asyncio.Event()
+    exited = asyncio.Event()
+
+    async def serve(
+        _listener: forward_server.Listener,
+        _reader: asyncio.StreamReader,
+        _writer: asyncio.StreamWriter,
+    ) -> None:
+        entered.set()
+        try:
+            await asyncio.Future()
+        finally:
+            await release.wait()
+            exited.set()
+
+    monkeypatch.setattr(forward_server, "_SHUTDOWN_TIMEOUT", 0.1)
+    monkeypatch.setattr(forward_server.Listener, "_serve", serve)
+    listener = forward_server.Listener(ForwardConfig(), {}, frozenset(), Egress(), None)
+
+    writer = None
+    try:
+        async with asyncio.timeout(3):
+            async with listener.listen(LOOPBACK, 0) as port:
+                reader, writer = await asyncio.open_connection(LOOPBACK, port)
+                await entered.wait()
+            with suppress(ConnectionResetError):
+                assert await reader.read(1) == b""
+            assert "Forward listener shutdown timed out with 1 client tasks" in caplog.text
+            with pytest.raises(OSError):
+                await asyncio.open_connection(LOOPBACK, port)
+    finally:
+        release.set()
+        if entered.is_set():
+            async with asyncio.timeout(3):
+                await exited.wait()
+        if writer is not None:
+            writer.close()
+            with suppress(ConnectionError):
+                async with asyncio.timeout(3):
+                    await writer.wait_closed()
+
+
+async def test_listener_closes_socket_if_handler_is_cancelled_before_start(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    loop = asyncio.get_running_loop()
+    create = loop.create_task
+
+    def cancel_handler(coro: Coroutine[Any, Any, Any], **kwargs: Any) -> asyncio.Task[Any]:
+        task = create(coro, **kwargs)
+        if coro.__name__ == "_serve_socket":
+            task.cancel()
+        return task
+
+    monkeypatch.setattr(loop, "create_task", cancel_handler)
+    listener = forward_server.Listener(ForwardConfig(), {}, frozenset(), Egress(), None)
+    async with asyncio.timeout(3), listener.listen(LOOPBACK, 0) as port:
+        reader, writer = await asyncio.open_connection(LOOPBACK, port)
+        try:
+            with suppress(ConnectionResetError):
+                assert await reader.read(1) == b""
+        finally:
+            writer.close()
+            with suppress(ConnectionError):
+                await writer.wait_closed()
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX fixed-port restart")
+async def test_listener_restarts_on_the_same_port(monkeypatch: pytest.MonkeyPatch) -> None:
+    loop = asyncio.get_running_loop()
+    accept = loop.sock_accept
+    transient = iter((ConnectionResetError(), ConnectionAbortedError()))
+
+    async def accept_with_transient(sock: socket.socket) -> tuple[socket.socket, Any]:
+        if (error := next(transient, None)) is not None:
+            raise error
+        return await accept(sock)
+
+    monkeypatch.setattr(loop, "sock_accept", accept_with_transient)
+    listener = forward_server.Listener(ForwardConfig(), {}, frozenset(), Egress(), None)
+    async with asyncio.timeout(3):
+        async with listener.listen(LOOPBACK, 0) as port:
+            with pytest.raises(OSError):
+                async with listener.listen(LOOPBACK, port):
+                    pytest.fail("Another listener could bind the active port")
+            reader, writer = await asyncio.open_connection(LOOPBACK, port)
+            try:
+                writer.write(b"CONNECT provider.test:443 HTTP/1.1\r\nHost: provider.test\r\n\r\n")
+                await writer.drain()
+                assert (await reader.read()).startswith(b"HTTP/1.1 407")
+            finally:
+                writer.close()
+                await writer.wait_closed()
+        async with listener.listen(LOOPBACK, port) as new_port:
+            assert new_port == port
+
+
+async def test_listener_surfaces_permanent_accept_failure(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    async def fail_accept(_sock: socket.socket) -> tuple[socket.socket, Any]:
+        raise OSError("Synthetic accept failure")
+
+    monkeypatch.setattr(asyncio.get_running_loop(), "sock_accept", fail_accept)
+    listener = forward_server.Listener(ForwardConfig(), {}, frozenset(), Egress(), None)
+    with pytest.RaisesGroup(
+        pytest.RaisesExc(RuntimeError, match="Forward listener failed to accept connections")
+    ):
+        async with asyncio.timeout(3), listener.listen(LOOPBACK, 0):
+            await asyncio.Future()
+    assert "Forward listener stopped accepting: OSError" in caplog.text
 
 
 async def test_forward_routes_have_no_reverse_aliases(tmp_path: Path) -> None:
