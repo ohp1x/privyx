@@ -247,6 +247,79 @@ class ProviderConfig(SharedProviderOptions, PluggableConfig):
     type: str = "generic"
 
 
+def _forward_origin(value: str) -> str:
+    from privyx.config._forward import ForwardOrigin
+
+    try:
+        return ForwardOrigin.configured(value).url
+    except ValueError:
+        raise ValueError(
+            "expected an HTTP or HTTPS origin without credentials, path or query"
+        ) from None
+
+
+class ForwardOriginConfig(BaseModel):
+    """An exact provider origin and the API format allowed there."""
+
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+
+    origin: str
+
+    @field_validator("origin")
+    @classmethod
+    def _origin(cls, value: str) -> str:
+        return _forward_origin(value)
+
+    dialects: list[Literal["openai", "responses", "anthropic", "gemini"]] = Field(min_length=1)
+    path_prefix: str = ""
+
+    @field_validator("path_prefix")
+    @classmethod
+    def _path_prefix(cls, value: str) -> str:
+        from privyx.config._forward import safe_path
+
+        if value and (not safe_path(value) or value.endswith("/")):
+            raise ValueError(
+                "expected a path prefix without a trailing slash, query or credentials"
+            )
+        return value
+
+
+class ForwardAuthConfig(BaseModel):
+    """Credentials consumed by the loopback listener."""
+
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+
+    username: str = "privyx"
+    password: str = Field(default="", repr=False)
+
+
+class ForwardConfig(BaseModel):
+    """The exact outbound permissions and client trust for forward mode."""
+
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+
+    auth: ForwardAuthConfig = Field(default_factory=ForwardAuthConfig)
+    tls_interception: bool = False
+    ca_dir: str = "~/.privyx/forward-ca"
+    upstream_ca_bundle: str = ""
+    providers: list[Literal["openai", "anthropic", "google", "xai"]] = Field(default_factory=list)
+    protect: list[ForwardOriginConfig] = Field(default_factory=list, max_length=64)
+    bypass: list[str] = Field(default_factory=list, max_length=64)
+    block: list[str] = Field(default_factory=list, max_length=64)
+
+    @field_validator("bypass", "block")
+    @classmethod
+    def _origins(cls, values: list[str]) -> list[str]:
+        return [_forward_origin(value) for value in values]
+
+    max_connections: int = Field(default=32, ge=1, le=256)
+    max_header_bytes: int = Field(default=32768, ge=1024, le=65536)
+    max_body_bytes: int = Field(default=8388608, ge=1, le=16777216)
+    connect_timeout: float = Field(default=10, gt=0, le=60)
+    idle_timeout: float = Field(default=60, gt=0, le=300)
+
+
 class ProxyConfig(BaseModel):
     """Proxy serving mode.
 
@@ -261,6 +334,7 @@ class ProxyConfig(BaseModel):
       forwarded to the upstream; configured masking routes are pseudonymized
       on the way out and restored on the way back. The provider's
       ``path_mapping`` can keep an upstream path prefix.
+    - ``forward`` — an authenticated loopback proxy with an explicit origin policy.
 
     ``routes`` maps a request path to the wire schema used to transform it.
     In transparent mode, paths not listed are forwarded verbatim when
@@ -268,7 +342,8 @@ class ProxyConfig(BaseModel):
     not.  The gateway serves only the listed paths either way.
     """
 
-    mode: Literal["gateway", "transparent"] = "transparent"
+    mode: Literal["gateway", "transparent", "forward"] = "transparent"
+    forward: ForwardConfig = Field(default_factory=ForwardConfig)
     routes: dict[str, str] = Field(default_factory=_default_routes)
     passthrough_unknown: bool = True
     #: Mask each copy of a value a request masked, and refuse the request if
@@ -543,7 +618,7 @@ class Settings(BaseModel):
     @model_validator(mode="after")
     def _transparent_mapping(self) -> Settings:
         # The gateway calls a provider endpoint, not a joined path.
-        if self.proxy.mode == "gateway" and self.provider.path_mapping.mode != "origin":
+        if self.proxy.mode != "transparent" and self.provider.path_mapping.mode != "origin":
             raise ValueError("provider.path_mapping applies to transparent mode only")
         return self
 

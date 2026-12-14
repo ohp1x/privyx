@@ -288,6 +288,9 @@ class Privyx:
             plugins = PluginsConfig.model_validate(merged.get("plugins") or {})
         except ValidationError:
             return {}  # reported with the rest of the settings
+        proxy = merged.get("proxy")
+        if isinstance(proxy, dict) and proxy.get("mode") == "forward":
+            return self._defaults
         set_up_plugins(plugins, self)
         return self._defaults
 
@@ -313,6 +316,13 @@ class Privyx:
                 built[scheme] = registry.build(scheme, {}, setting=f"secrets.{scheme}")
             return built.get(scheme)
 
+        proxy = merged.get("proxy")
+        if isinstance(proxy, dict) and proxy.get("mode") == "forward":
+            # The client supplies the origin and its credential in forward mode.
+            active = {
+                key: value for key, value in merged.items() if key not in {"provider", "providers"}
+            }
+            return {**merged, **resolve_references(active, resolver)}
         resolved: dict[str, Any] = resolve_references(merged, resolver)
         return resolved
 
@@ -345,6 +355,8 @@ class Privyx:
         """
         from privyx.app._serve import serve, serve_workers
 
+        if self.settings.proxy.mode == "forward":
+            return asyncio.run(serve(self, watch))
         if self.settings.server.workers > 1:
             if watch:
                 raise ConfigError("--reload serves with one worker; set server.workers to 1")

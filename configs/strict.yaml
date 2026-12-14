@@ -22,7 +22,8 @@ detectors:
 
 proxy:
   # Only routes with a masking schema may reach the upstream.  Other paths,
-  # including models and files, return 403.
+  # including models and files, return 403. Forward mode uses a separate
+  # exact origin policy and always refuses unknown paths.
   passthrough_unknown: false
   # Refuse (422) a masked request that still holds a value it masked
   # somewhere Privyx does not mask, instead of forwarding it (the default).

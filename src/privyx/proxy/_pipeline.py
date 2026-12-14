@@ -264,11 +264,13 @@ class Pipeline:
         masked_headers: frozenset[str] | None = None,
         dialects: Mapping[str, Dialect] | None = None,
         events: EventBus | None = None,
+        forward: bool = False,
     ) -> None:
         from privyx.dialects import builtins
 
         if gateway and provider is None:
             raise ValueError("the gateway needs a provider")
+        self._forward = forward
         self._engine = engine
         self._provider = provider
         self._gateway = gateway
@@ -286,7 +288,9 @@ class Pipeline:
         if unknown:
             raise ConfigError(f"proxy.routes names unknown dialect(s): {', '.join(unknown)}")
         # Whose paths may come without their API version.
-        self._versionless = frozenset(n for n, d in self._dialects.items() if d.versionless)
+        self._versionless = frozenset(
+            n for n, d in self._dialects.items() if d.versionless and not forward
+        )
         if gateway:
             from privyx.providers import GoogleProvider
 
@@ -373,7 +377,7 @@ class Pipeline:
                 request_id=exchange.request_id,
                 duration_ms=_elapsed_ms(exchange.started),
             )
-            log_vault_failure(exc)
+            log_vault_failure(exc, traceback=not self._forward)
             return _error(503, VAULT_UNAVAILABLE_BODY)
         finally:
             # A reply that streams owns the cleanup: whoever sends it closes it,
@@ -392,8 +396,12 @@ class Pipeline:
         base = self._base(exchange)
         if isinstance(base, Reply):
             return base
-        route = matched_route(exchange.path, self._routes, self._versionless)
-        schema = None if route is None else self._routes[route]
+        route = (
+            exchange.forward_route
+            if self._forward
+            else matched_route(exchange.path, self._routes, self._versionless)
+        )
+        schema = self._routes.get(route) if route is not None else None
         refused = self._route(exchange, route, schema)
         if refused is not None:
             return refused
@@ -497,11 +505,15 @@ class Pipeline:
     def _route(self, exchange: Exchange, route: str | None, schema: str | None) -> Reply | None:
         """Give ``exchange`` the dialect of its route; the refusal of a path without one."""
         if schema is not None:
-            exchange.dialect = self._dialects[schema]
+            dialect = self._dialects[schema]
+            # Forward requests never share dialect state, including signed thinking.
+            exchange.dialect = type(dialect)() if self._forward else dialect
             # The route, not the path: a `*` of it stands for a value of the client's.
             tracing.annotate(exchange.span, **{"http.route": route, "privyx.schema": schema})
             return None
         self._audit.route_decision(allowed=self._passthrough_unknown, method=exchange.method)
+        if self._forward:
+            return _refusal(403, "Forward route is not allowed")
         if not self._passthrough_unknown:
             return _refusal(
                 403,
@@ -538,8 +550,13 @@ class Pipeline:
         # reuses the parse.  Whatever its content type says (`curl -d`
         # sends a form type): a routed body that is not a JSON object
         # would go upstream unmasked.  The gateway's routes all take one.
-        payload = _loads(body) if body else None
-        if (body or self._gateway) and not isinstance(payload, dict):
+        if self._forward:
+            from privyx.proxy._forward._payload import text_payload
+
+            payload = text_payload(body, dialect.name)
+        else:
+            payload = _loads(body) if body else None
+        if (body or self._gateway or self._forward) and not isinstance(payload, dict):
             return _error(400, INVALID_BODY)
         refused = dialect.refuse(payload) if isinstance(payload, dict) else None
         if refused is not None:
@@ -733,7 +750,7 @@ class Pipeline:
                 request_id=exchange.request_id,
                 duration_ms=_elapsed_ms(exchange.started),
             )
-            log_scan_failure(exc)
+            log_scan_failure(exc, traceback=not self._forward)
             status, error = scan_failure(exc)
             return _error(status, error)
         tracing.end(transform_span)
@@ -775,7 +792,7 @@ class Pipeline:
             )
             if not isinstance(exc, httpx.RequestError):
                 raise
-            status, error_headers, error = upstream_failure(exc)
+            status, error_headers, error = upstream_failure(exc, traceback=not self._forward)
             return _error(status, error, error_headers)
         tracing.end(upstream_span)
         return response
@@ -796,6 +813,8 @@ class Pipeline:
         dialect, sid = exchange.dialect, exchange.session_id
         assert sid is not None
         content_type = response.headers.get("content-type", "")
+        if self._forward:
+            content_type = content_type.lower()
         headers = filter_response_headers(response.headers)
         headers["x-privyx-session"] = sid
 
@@ -817,7 +836,7 @@ class Pipeline:
             session_id=sid,
             stream=is_stream,
             duration_ms=_elapsed_ms(exchange.started),
-            upstream=urlsplit(url).netloc,
+            upstream="" if self._forward else urlsplit(url).netloc,
             request_id=exchange.request_id,
             transform_ms=transform_ms,
         )
@@ -954,7 +973,7 @@ class Pipeline:
                     duration_ms=_elapsed_ms(exchange.started),
                     aborted=aborted,
                     usage=meter.usage,
-                    model=meter.model,
+                    model=None if self._forward else meter.model,
                 )
                 if self._tap is not None and tapped is not None:
                     self._tap.record(
@@ -992,7 +1011,7 @@ class Pipeline:
             # Until its first byte that is not blank, a reply labelled SSE may
             # still be one JSON body, as some gateways answer a request that
             # asks for no stream: that is read whole, and restored as one.
-            head: list[bytes] | None = None if lines else []
+            head: list[bytes] | None = None if lines or self._forward else []
             body: list[bytes] | None = None
             read_failure: httpx.RequestError | None = None
             try:
@@ -1011,7 +1030,7 @@ class Pipeline:
                         if not raw.strip():
                             continue
                         raw, head = b"".join(head), None
-                        if raw.lstrip()[:1] in (b"{", b"["):
+                        if not self._forward and raw.lstrip()[:1] in (b"{", b"["):
                             body = [raw]
                             continue
                     for out in router.feed(raw):
@@ -1020,7 +1039,7 @@ class Pipeline:
                             tapped[1].append(out)
                         yield out
             except httpx.RequestError as exc:
-                if not json_text or body is not None:
+                if self._forward or not json_text or body is not None:
                     raise
                 read_failure = exc
 
@@ -1101,7 +1120,7 @@ class Pipeline:
                 status=response.status_code,
                 duration_ms=_elapsed_ms(exchange.started),
             )
-            status, error_headers, error = upstream_failure(exc)
+            status, error_headers, error = upstream_failure(exc, traceback=not self._forward)
             return _error(status, error, error_headers)
         finally:
             await response.aclose()
@@ -1142,7 +1161,7 @@ class Pipeline:
             request_id=exchange.request_id,
             duration_ms=_elapsed_ms(exchange.started),
             usage=meter.usage,
-            model=meter.model,
+            model=None if self._forward else meter.model,
         )
         if self._tap is not None:
             self._tap.record(
@@ -1253,20 +1272,22 @@ def scan_failure(exc: Exception) -> tuple[int, dict[str, Any]]:
     return (422, LEAK_BODY) if isinstance(exc, LeakError) else (503, SCAN_FAILED_BODY)
 
 
-def log_scan_failure(exc: Exception) -> None:
+def log_scan_failure(exc: Exception, *, traceback: bool = True) -> None:
     """Log a masking failure: the class at WARNING, the traceback only at DEBUG.
 
     The message stays out of the console because it may quote request text;
     ``log.file`` at DEBUG, which is owner-only, keeps the full traceback.
     """
     _log.warning("request not forwarded: %s while masking it", type(exc).__name__)
-    _log.debug("masking failed", exc_info=exc)
+    if traceback:
+        _log.debug("masking failed", exc_info=exc)
 
 
-def log_vault_failure(exc: VaultError) -> None:
+def log_vault_failure(exc: VaultError, *, traceback: bool = True) -> None:
     """Log a failed vault call: its cause at WARNING, the traceback only at DEBUG."""
     _log.warning("request failed: %s from the session vault", type(exc.__cause__ or exc).__name__)
-    _log.debug("vault call failed", exc_info=exc)
+    if traceback:
+        _log.debug("vault call failed", exc_info=exc)
 
 
 def _tapped_body(data: bytes) -> Any:

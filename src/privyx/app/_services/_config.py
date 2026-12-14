@@ -230,7 +230,12 @@ class Config:
         Raises:
             ConfigError: If they are not valid.
         """
-        return self._app._read(path or self._app._config, secrets=False).warnings
+        loaded = self._app._read(path or self._app._config, secrets=False)
+        if loaded.settings.proxy.mode == "forward":
+            from privyx.proxy._forward._policy import policy
+
+            policy(loaded.settings)
+        return loaded.warnings
 
     def schema(self) -> dict[str, Any]:
         """The config file's JSON Schema, with the types of the plugins the config loads.
@@ -282,6 +287,19 @@ class Config:
 
         settings = self._app.settings
         proxy = settings.proxy
+        if proxy.mode == "forward":
+            from privyx.proxy._forward._policy import policy
+
+            protected, bypass = policy(settings)
+            table = {
+                f"{origin.url}{path}": kind
+                for origin, rules in protected.items()
+                for path, kind in rules.items()
+            }
+            table.update(
+                {origin.url: "bypass" for origin in sorted(bypass, key=lambda origin: origin.url)}
+            )
+            return Routes(proxy.mode, "Per request", table, _OTHER_PATHS["403"])
         table = masked_routes(self._app, settings)
         if proxy.mode == "gateway":
             other_action = "404"

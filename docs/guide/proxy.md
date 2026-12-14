@@ -1,15 +1,15 @@
 ---
-description: The two ways Privyx forwards requests, which paths it masks, what it does with every other path, and which API key reaches the provider.
+description: How Privyx routes and masks requests and which credentials reach the provider.
 ---
 
 # Proxy modes and routes
 
 `privyx proxy` and `privyx run` put an HTTP proxy between your client and a
-provider. This page covers how that proxy forwards requests: the two modes,
-the paths it masks, what happens to every other path, and which key the
-provider receives.
+provider. This page covers the fixed-upstream modes used by both commands.
+[Forward proxy mode](forward-proxy.md) is an explicit application proxy for
+clients that keep their provider URL.
 
-## Two modes
+## Two fixed-upstream modes { #two-modes }
 
 | | `transparent` (default) | `gateway` |
 |---|---|---|

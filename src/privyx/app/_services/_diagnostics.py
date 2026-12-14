@@ -618,7 +618,13 @@ async def _lint(app: Privyx) -> Lint:
 
     loaded = app._read(app._config)
     settings, warnings = loaded.settings, loaded.warnings
-    load_plugins(settings, app)
+    if settings.proxy.mode == "forward":
+        from privyx.proxy._forward._policy import require_extra, validate
+
+        validate(settings)
+        require_extra()
+    else:
+        load_plugins(settings, app)
     sections = settings.active_detectors
     checked = {n: s.model_dump() for n, s in sections.items() if is_regex(app, s.type)}
     unchecked = [f"{n} ({s.type})" for n, s in sections.items() if not is_regex(app, s.type)]

@@ -92,6 +92,8 @@ nav:
       - Masking: guide/masking.md
       - Sessions and vault: guide/sessions.md
       - Proxy modes and routes: guide/proxy.md
+      - Forward proxy: guide/forward-proxy.md
+      - Application and system proxy setup: guide/forward-proxy-systems.md
   - Integrations:
       - integrations/index.md
       - Providers:

@@ -34,7 +34,11 @@ def detect_schema(
 
 
 def matched_route(
-    path: str, routes: dict[str, str], versionless: frozenset[str] = frozenset()
+    path: str,
+    routes: dict[str, str],
+    versionless: frozenset[str] = frozenset(),
+    *,
+    aliases: bool = True,
 ) -> str | None:
     """The route of ``routes`` that ``path`` means, as it is written there, or ``None``.
 
@@ -44,11 +48,13 @@ def matched_route(
     normalized = "/" + path.lstrip("/")
     if normalized in routes:
         return normalized
-    if normalized.startswith("/v1/v1/") and normalized[3:] in routes:
+    if aliases and normalized.startswith("/v1/v1/") and normalized[3:] in routes:
         return normalized[3:]
     for pattern, route in _route_patterns(tuple(r for r in routes if "*" in r)):
         if pattern.fullmatch(normalized):
             return route
+    if not aliases:
+        return None
     unversioned = _unversioned(routes, versionless)
     for pattern, rest in _route_patterns(tuple(unversioned)):
         if pattern.fullmatch(normalized):

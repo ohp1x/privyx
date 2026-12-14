@@ -527,6 +527,221 @@
         }
       ]
     },
+    "ForwardAuthConfig": {
+      "additionalProperties": false,
+      "description": "Credentials consumed by the loopback listener.",
+      "properties": {
+        "username": {
+          "default": "privyx",
+          "title": "Username",
+          "type": "string"
+        },
+        "password": {
+          "default": "",
+          "title": "Password",
+          "type": "string"
+        }
+      },
+      "title": "ForwardAuthConfig",
+      "type": "object"
+    },
+    "ForwardConfig": {
+      "additionalProperties": false,
+      "description": "The exact outbound permissions and client trust for forward mode.",
+      "properties": {
+        "auth": {
+          "$ref": "#/$defs/ForwardAuthConfig"
+        },
+        "tls_interception": {
+          "title": "Tls Interception",
+          "anyOf": [
+            {
+              "default": false,
+              "type": "boolean"
+            },
+            {
+              "type": "string",
+              "pattern": "\\$\\{"
+            }
+          ]
+        },
+        "ca_dir": {
+          "default": "~/.privyx/forward-ca",
+          "title": "Ca Dir",
+          "type": "string"
+        },
+        "upstream_ca_bundle": {
+          "default": "",
+          "title": "Upstream Ca Bundle",
+          "type": "string"
+        },
+        "providers": {
+          "items": {
+            "anyOf": [
+              {
+                "enum": [
+                  "openai",
+                  "anthropic",
+                  "google",
+                  "xai"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "string",
+                "pattern": "\\$\\{"
+              }
+            ]
+          },
+          "title": "Providers",
+          "type": "array"
+        },
+        "protect": {
+          "items": {
+            "$ref": "#/$defs/ForwardOriginConfig"
+          },
+          "maxItems": 64,
+          "title": "Protect",
+          "type": "array"
+        },
+        "bypass": {
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 64,
+          "title": "Bypass",
+          "type": "array"
+        },
+        "block": {
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 64,
+          "title": "Block",
+          "type": "array"
+        },
+        "max_connections": {
+          "title": "Max Connections",
+          "anyOf": [
+            {
+              "default": 32,
+              "maximum": 256,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "string",
+              "pattern": "\\$\\{"
+            }
+          ]
+        },
+        "max_header_bytes": {
+          "title": "Max Header Bytes",
+          "anyOf": [
+            {
+              "default": 32768,
+              "maximum": 65536,
+              "minimum": 1024,
+              "type": "integer"
+            },
+            {
+              "type": "string",
+              "pattern": "\\$\\{"
+            }
+          ]
+        },
+        "max_body_bytes": {
+          "title": "Max Body Bytes",
+          "anyOf": [
+            {
+              "default": 8388608,
+              "maximum": 16777216,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "string",
+              "pattern": "\\$\\{"
+            }
+          ]
+        },
+        "connect_timeout": {
+          "title": "Connect Timeout",
+          "anyOf": [
+            {
+              "default": 10,
+              "exclusiveMinimum": 0,
+              "maximum": 60,
+              "type": "number"
+            },
+            {
+              "type": "string",
+              "pattern": "\\$\\{"
+            }
+          ]
+        },
+        "idle_timeout": {
+          "title": "Idle Timeout",
+          "anyOf": [
+            {
+              "default": 60,
+              "exclusiveMinimum": 0,
+              "maximum": 300,
+              "type": "number"
+            },
+            {
+              "type": "string",
+              "pattern": "\\$\\{"
+            }
+          ]
+        }
+      },
+      "title": "ForwardConfig",
+      "type": "object"
+    },
+    "ForwardOriginConfig": {
+      "additionalProperties": false,
+      "description": "An exact provider origin and the API format allowed there.",
+      "properties": {
+        "origin": {
+          "title": "Origin",
+          "type": "string"
+        },
+        "dialects": {
+          "items": {
+            "anyOf": [
+              {
+                "enum": [
+                  "openai",
+                  "responses",
+                  "anthropic",
+                  "gemini"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "string",
+                "pattern": "\\$\\{"
+              }
+            ]
+          },
+          "minItems": 1,
+          "title": "Dialects",
+          "type": "array"
+        },
+        "path_prefix": {
+          "default": "",
+          "title": "Path Prefix",
+          "type": "string"
+        }
+      },
+      "required": [
+        "origin",
+        "dialects"
+      ],
+      "title": "ForwardOriginConfig",
+      "type": "object"
+    },
     "LogConfig": {
       "description": "Privyx's own log: its level, its console format, and a file that also takes others'.",
       "properties": {
@@ -1076,7 +1291,7 @@
       ]
     },
     "ProxyConfig": {
-      "description": "Proxy serving mode.\n\n``mode`` selects which app :command:`privyx proxy` serves:\n\n- ``gateway`` \u2014 configured routes sent to a fixed upstream endpoint;\n  embeddings and legacy completions use sibling endpoints. Native Ollama\n  and OpenAI/Anthropic token-counting or compaction routes are not served.\n  Gemini routes require the Google provider.\n- ``transparent`` \u2014 a drop-in reverse proxy.  Point a client's\n  ``OPENAI_BASE_URL`` / ``ANTHROPIC_BASE_URL`` at Privyx and every path is\n  forwarded to the upstream; configured masking routes are pseudonymized\n  on the way out and restored on the way back. The provider's\n  ``path_mapping`` can keep an upstream path prefix.\n\n``routes`` maps a request path to the wire schema used to transform it.\nIn transparent mode, paths not listed are forwarded verbatim when\n``passthrough_unknown`` is set (the default) and refused with 403 when it is\nnot.  The gateway serves only the listed paths either way.",
+      "description": "Proxy serving mode.\n\n``mode`` selects which app :command:`privyx proxy` serves:\n\n- ``gateway`` \u2014 configured routes sent to a fixed upstream endpoint;\n  embeddings and legacy completions use sibling endpoints. Native Ollama\n  and OpenAI/Anthropic token-counting or compaction routes are not served.\n  Gemini routes require the Google provider.\n- ``transparent`` \u2014 a drop-in reverse proxy.  Point a client's\n  ``OPENAI_BASE_URL`` / ``ANTHROPIC_BASE_URL`` at Privyx and every path is\n  forwarded to the upstream; configured masking routes are pseudonymized\n  on the way out and restored on the way back. The provider's\n  ``path_mapping`` can keep an upstream path prefix.\n- ``forward`` \u2014 an authenticated loopback proxy with an explicit origin policy.\n\n``routes`` maps a request path to the wire schema used to transform it.\nIn transparent mode, paths not listed are forwarded verbatim when\n``passthrough_unknown`` is set (the default) and refused with 403 when it is\nnot.  The gateway serves only the listed paths either way.",
       "properties": {
         "mode": {
           "title": "Mode",
@@ -1085,7 +1300,8 @@
               "default": "transparent",
               "enum": [
                 "gateway",
-                "transparent"
+                "transparent",
+                "forward"
               ],
               "type": "string"
             },
@@ -1094,6 +1310,9 @@
               "pattern": "\\$\\{"
             }
           ]
+        },
+        "forward": {
+          "$ref": "#/$defs/ForwardConfig"
         },
         "routes": {
           "additionalProperties": {

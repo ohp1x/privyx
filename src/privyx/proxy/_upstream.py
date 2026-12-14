@@ -181,7 +181,9 @@ def upstream_client(
     )
 
 
-def upstream_failure(exc: BaseException) -> tuple[int, dict[str, str], dict[str, Any]]:
+def upstream_failure(
+    exc: BaseException, *, traceback: bool = True
+) -> tuple[int, dict[str, str], dict[str, Any]]:
     """Status, headers, and JSON body for an upstream call that got no response.
 
     Also logs it: the class at WARNING and the traceback only at DEBUG, since a
@@ -189,7 +191,8 @@ def upstream_failure(exc: BaseException) -> tuple[int, dict[str, str], dict[str,
     """
     name = type(exc).__name__
     _log.warning("no response from the upstream: %s", name)
-    _log.debug("upstream request failed", exc_info=exc)
+    if traceback:
+        _log.debug("upstream request failed", exc_info=exc)
     headers: dict[str, str] = {}
     if isinstance(exc, httpx.PoolTimeout):
         status, kind, message = 503, "busy", "privyx is at provider.max_connections; retry later"

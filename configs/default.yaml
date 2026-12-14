@@ -106,7 +106,7 @@
 
 # --- Proxy ---
 # proxy:
-#   mode: transparent      # transparent | gateway
+#   mode: transparent      # transparent | gateway | forward
 #   # Path -> wire schema of the requests Privyx masks.  A map given here
 #   # replaces the 27 default paths (see docs/guide/proxy.md#routes).
 #   routes:
@@ -115,6 +115,23 @@
 #                          # exact signed thinking remembered from upstream is exempt
 #   tap: false             # each masked exchange before and after masking; holds originals
 #   tap_dir: ~/.privyx/tap
+#   # Explicit proxy mode. Empty origin lists deny all requests.
+#   forward:
+#     auth:
+#       username: privyx
+#       password: ""       # Required in forward mode. Use a private secret reference.
+#     tls_interception: false  # Set explicitly for HTTPS Protect.
+#     ca_dir: ~/.privyx/forward-ca
+#     upstream_ca_bundle: ""  # Empty uses certifi. Never use the local interception CA here.
+#     providers: []       # Exact built-in public origins: openai, anthropic, google, xai.
+#     protect: []         # Entries hold origin, dialects, and an optional path_prefix.
+#     bypass: []          # Exact HTTPS origins intentionally tunneled without masking.
+#     block: []           # Exact origins to deny, including built-ins selected above.
+#     max_connections: 32
+#     max_header_bytes: 32768
+#     max_body_bytes: 8388608
+#     connect_timeout: 10
+#     idle_timeout: 60
 
 # --- Vault ---
 # Where sessions and their mappings live.
