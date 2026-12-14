@@ -1190,10 +1190,10 @@ async def test_listener_shutdown_closes_active_upstream(tmp_path: Path, pause: s
 async def test_listener_sets_tcp_nodelay_before_transport(monkeypatch: pytest.MonkeyPatch) -> None:
     loop = asyncio.get_running_loop()
     wrap = loop.connect_accepted_socket
-    options: list[int] = []
+    enabled: list[bool] = []
 
     async def record_socket(protocol_factory: Any, sock: socket.socket) -> Any:
-        options.append(sock.getsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY))
+        enabled.append(bool(sock.getsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY)))
         return await wrap(protocol_factory, sock)
 
     monkeypatch.setattr(loop, "connect_accepted_socket", record_socket)
@@ -1204,7 +1204,7 @@ async def test_listener_sets_tcp_nodelay_before_transport(monkeypatch: pytest.Mo
             writer.write(b"CONNECT provider.test:443 HTTP/1.1\r\nHost: provider.test\r\n\r\n")
             await writer.drain()
             assert (await reader.read()).startswith(b"HTTP/1.1 407")
-            assert options == [1]
+            assert enabled == [True]
         finally:
             writer.close()
             await writer.wait_closed()
