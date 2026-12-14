@@ -950,6 +950,7 @@ def test_config_error_never_displays_origin_credentials(tmp_path: Path, mode: st
     [
         b'{"messages":[],"messages":[]}',
         b'{"input":[1,2]}',
+        b'{"input":[{"type":"image_generation_call","status":"completed","result":"iVBORw0KGgo="}]}',
         b'{"input":[{"type":"input_image","image_url":"https://example.test"}]}',
     ],
 )

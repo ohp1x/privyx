@@ -131,7 +131,7 @@ Pick the tab that matches what you use.
     The tutorial [An app on the OpenAI or Anthropic SDK](../tutorials/sdk-app.md)
     goes on from here: SDK code, streaming, tool calls, and one session per user.
 
-!!! warning "The proxy has no authentication of its own"
+!!! warning "Transparent and gateway modes do not authenticate clients"
 
     Anyone who can reach its port can send requests through it. Keep it on
     `127.0.0.1`, the default, unless something in front of it authenticates

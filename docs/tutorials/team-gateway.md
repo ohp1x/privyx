@@ -86,7 +86,7 @@ key a client presents, so team members never hold the real one.
 
 ## 2. Decide who may use it
 
-Privyx has no authentication of its own. With the provider key inside it,
+Gateway mode does not authenticate clients. With the provider key inside it,
 anyone who can reach its port can spend that key. So the proxy stays on
 `127.0.0.1`, and nginx in front of it accepts only clients that present a
 **gateway token**.

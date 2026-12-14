@@ -65,8 +65,9 @@ application or store where the root was added.
   over loopback. Provider credentials above the tunnel are forwarded only in
   supported HTTPS authentication fields and only to the selected origin.
 - Protect accepts POST with a single Content-Length and identity-encoded JSON.
-  Text tool calls are supported. Media payloads and signed thinking are
-  refused. HTTPS uses CONNECT with matching Host and SNI. Explicit `http://` Protect
+  Text tool calls are supported. Protect rejects media inputs, including
+  `image_generation_call` results in Responses history, and signed thinking.
+  HTTPS uses CONNECT with matching Host and SNI. Explicit `http://` Protect
   rules support credential-free absolute-form POST; the masked content and
   metadata travel in cleartext. Clients that use CONNECT for cleartext HTTP,
   including Node 24 `fetch` when configured this way, are outside this scope.

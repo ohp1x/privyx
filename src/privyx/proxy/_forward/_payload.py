@@ -12,6 +12,7 @@ _OPAQUE_TYPES = frozenset(
         "document",
         "file",
         "image",
+        "image_generation_call",
         "image_url",
         "input_audio",
         "input_file",
@@ -106,13 +107,12 @@ def _text_only(value: Mapping[str, Any], dialect: str) -> bool:
         if dialect == "responses"
         else frozenset()
     )
-    pending: list[tuple[Any, tuple[str | int, ...], bool]] = [(value, (), False)]
-    while pending:
-        child, path, schema = pending.pop()
+
+    def inspect(child: Any, path: tuple[str | int, ...], schema: bool) -> bool:
         if len(path) > 48:
             return False
-        schema = schema or path in declarations or id(child) in responses_schemas
         if isinstance(child, dict):
+            schema = schema or path in declarations or id(child) in responses_schemas
             kind = child.get("type")
             if not schema and (
                 isinstance(kind, str)
@@ -120,25 +120,31 @@ def _text_only(value: Mapping[str, Any], dialect: str) -> bool:
                 or any(key.lower() in _OPAQUE_FIELDS for key in child)
             ):
                 return False
-            pending.extend((item, (*path, key), schema) for key, item in child.items())
+            for key, item in child.items():
+                if not inspect(item, (*path, key), schema):
+                    return False
         elif isinstance(child, list):
-            pending.extend((item, (*path, 0), schema) for item in child)
-    return True
+            schema = schema or path in declarations
+            member = (*path, 0)
+            for item in child:
+                if not inspect(item, member, schema):
+                    return False
+        return True
+
+    return inspect(value, (), False)
 
 
-def _responses_function_schemas(tools: Any) -> Iterator[dict[str, Any]]:
+def _responses_function_schemas(tools: Any, depth: int = 0) -> Iterator[dict[str, Any]]:
     """Find schemas in the Responses tool declaration tree, including namespaces."""
     if not isinstance(tools, list):
         return
-    pending: list[tuple[Any, int]] = [(tool, 0) for tool in tools]
-    while pending:
-        tool, depth = pending.pop()
+    for tool in tools:
         if depth > 24:
             raise ValueError("Tool declarations exceed nesting limit")
         if not isinstance(tool, dict) or not isinstance(tool.get("name"), str):
             continue
         kind = tool.get("type")
-        if kind == "namespace" and isinstance(children := tool.get("tools"), list):
-            pending.extend((child, depth + 1) for child in children)
+        if kind == "namespace":
+            yield from _responses_function_schemas(tool.get("tools"), depth + 1)
         elif kind == "function" and isinstance(parameters := tool.get("parameters"), dict):
             yield parameters

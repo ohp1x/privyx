@@ -28,9 +28,14 @@ the provider as you wrote it.
 completions, embeddings, and supported token-counting endpoints. Within a
 request, only the fields covered by its wire schema are scanned.
 
+The table below covers transparent and gateway modes. In
+[forward mode](../guide/forward-proxy.md), Protect rejects unlisted routes,
+media inputs (including images in Responses history), and signed thinking.
+Bypass tunnels traffic to explicitly allowed HTTPS origins without inspection.
+
 | Limit | What to do |
 |---|---|
-| A path without a [route](../guide/proxy.md#routes) is forwarded as the client sent it: batch and file uploads, reads of stored objects. | Set [`proxy.passthrough_unknown: false`](../guide/proxy.md#paths-without-a-route) to refuse those paths, or mask the data first with `privyx mask`. |
+| Transparent mode forwards requests without a [route](../guide/proxy.md#routes) by default, including file uploads. Gateway mode refuses them. | Set [`proxy.passthrough_unknown: false`](../guide/proxy.md#paths-without-a-route) to refuse those paths, or mask the data first with `privyx mask`. |
 | Images, audio, PDFs, and other binary or base64 content are not inspected. | Do not rely on Privyx for files; extract and mask the text yourself. |
 | Request settings are left as sent: `model`, `metadata`, `user`, tool names, parameter names, `enum` values, and a `response_format` schema. | Keep sensitive values out of those fields. Tool and parameter descriptions are masked. |
 | URLs and ids inside messages are skipped: an image URL with a name in its query string goes out unchanged. | Put such values in the text of a message instead. |
@@ -66,7 +71,8 @@ Masking hides a value, not everything about it:
 
 | Limit | What to do |
 |---|---|
-| The proxy has no authentication and no notion of users. Anyone who can reach its port can send requests through it, and can name any session in the `x-privyx-session` header to have that session's tokens restored. | Keep it on `127.0.0.1`, or put an authenticating reverse proxy in front that removes the header; see [Deployment](../guide/deployment.md#who-can-reach-it). Let only a trusted backend set session ids, with opaque values. |
+| Transparent and gateway modes do not authenticate clients. Anyone who can reach the listener can select a session with `x-privyx-session` and have its tokens restored. | Keep it on `127.0.0.1`, or put an authenticating reverse proxy in front that removes the header; see [Deployment](../guide/deployment.md#who-can-reach-it). Let only a trusted backend set session ids, with opaque values. |
+| Forward mode requires a shared proxy password on loopback. It uses a fresh session per request and ignores `x-privyx-session`. | Keep the password private and give it only to trusted applications. |
 | Callers that share a credential can share a session under `client` and `conversation`, and so can callers without one under `conversation` when their first user message is the same. Each can then have the other's tokens restored. | Give each caller its own token at the reverse proxy, or use the `ephemeral` strategy; see [Sessions](../guide/sessions.md#which-session-a-request-uses). |
 | The audit trail is best effort. A line that cannot be written, on a full disk for example, is lost while the request goes on, and lines are not synced to disk. | Watch `privyx_audit_write_failures_total`, and do not treat the trail as a complete record. |
 | The vault and `--map` files hold original values in plain text, unless you use the `encrypt` operator. | Protect them like the data they mirror, set a [`vault.ttl`](../guide/sessions.md#expiring-sessions), or use [`encrypt`](../guide/masking.md#encrypt). |

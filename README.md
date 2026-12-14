@@ -139,11 +139,13 @@ Privyx reduces what a provider sees. It does not make a prompt safe by itself:
   a word list or a detector for them.
 - Only configured masking routes are inspected: chat, Responses, legacy
   completions, embeddings, and supported token-counting and compaction
-  requests, including native Gemini and Ollama formats. Other paths, such as
-  file uploads, are forwarded as sent unless you refuse them.
-- Images, audio, and other binary content are not inspected.
-- The proxy has no authentication of its own. Keep it on `127.0.0.1`, or put
-  something in front of it that authenticates callers.
+  requests, including native Gemini and Ollama formats.
+  Transparent mode forwards unlisted paths by default.
+- Privyx does not inspect images, audio, or other binary content.
+- Transparent and gateway modes have no client authentication. Keep them
+  on loopback or put an authenticating reverse proxy in front of them.
+- Forward mode requires proxy credentials on loopback.
+  Protect rejects media requests. Bypass tunnels traffic without inspection.
 
 [Limitations](https://ohp1x.github.io/privyx/security/limitations/) has the full
 list, and the [threat model](https://ohp1x.github.io/privyx/security/threat-model/)
