@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- **Proxy:** opt in to an authenticated loopback forward proxy that masks supported provider requests and restores replies while clients keep their original URLs and credentials
+
 ## [0.4.3] - 2026-12-14
 
 ### Added

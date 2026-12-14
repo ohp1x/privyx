@@ -30,7 +30,7 @@ in Privyx instead, set `PRIVYX_API_KEY` (it then replaces the client's key on
 every request).
 
 Keep the port on `127.0.0.1` unless something in front of it authenticates
-callers: the proxy has no authentication of its own, so anyone who can reach
+callers. The default proxy has no client authentication. Anyone who can reach
 it can send requests through it, with your key if `PRIVYX_API_KEY` is set.
 
 ## Configuration

@@ -33,7 +33,7 @@ def redact(value: Any, name: str = "") -> Any:
     if _sensitive(name):
         # `auto` names the per-user key file (anchor.secret), not a secret.
         return value if (name, value) == ("secret", "auto") else _MASK
-    if name == "upstream" or name.endswith(("url", "dsn")):
+    if name in {"upstream", "origin", "bypass", "block"} or name.endswith(("url", "dsn")):
         try:
             parts = urlsplit(value)
         except ValueError:

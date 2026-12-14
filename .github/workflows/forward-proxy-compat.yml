@@ -1,0 +1,112 @@
+name: Forward proxy compatibility
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/forward-proxy-compat.yml
+      - .python-version
+      - pyproject.toml
+      - uv.lock
+      - src/privyx/**
+      - tests/**/conftest.py
+      - tests/integration/*forward*.py
+      - tests/unit/security/test_forward_ca.py
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-pr-${{ github.event.number }}
+  cancel-in-progress: true
+
+jobs:
+  forward-loopback:
+    name: ${{ matrix.evidence }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-latest
+            evidence: macOS forward transport and private CA
+          - runner: windows-latest
+            evidence: Windows forward transport and private CA
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+          cache-suffix: forward-compat
+      - run: uv sync --locked --extra dev --extra forward
+
+      # Fixture CAs and HTTPX exercise TLS without the runner's curl backend or OS trust.
+      - name: CA storage and per-client TLS fixtures
+        run: >-
+          uv run --no-sync pytest -rA -o xfail_strict=true --junitxml=forward-ca.xml
+          tests/unit/security/test_forward_ca.py
+
+      - name: Product loopback transport
+        shell: bash
+        timeout-minutes: 3
+        env:
+          PYTHONUNBUFFERED: "1"
+        run: |
+          selection='not curl'
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            # The CLI test expects SIGTERM to exit gracefully. Exercise the same
+            # listener lifecycle in-process on Windows.
+            selection+=' and not test_entry_point_preserves_original_url_and_auth'
+          fi
+          uv run --no-sync pytest -vv -rA --log-cli-level=WARNING \
+            -o xfail_strict=true -o faulthandler_timeout=20 \
+            --junitxml=forward-transport.xml \
+            tests/integration/test_forward_proxy.py -k "$selection"
+
+      - name: Require positive transport and CA evidence
+        shell: bash
+        run: |
+          uv run --no-sync python - <<'PY'
+          import os
+          from xml.etree import ElementTree
+
+          required = {
+              "forward-ca.xml": {
+                  "test_root_identity_and_public_export",
+                  "test_serves_only_the_dns_name_in_its_san",
+                  "test_does_not_load_or_modify_system_trust",
+              },
+              "forward-transport.xml": {
+                  "test_concurrent_accounts_and_five_routes",
+                  "test_bypass_keeps_origin_tls",
+                  "test_plain_http_protect_and_credential_refusal",
+              },
+          }
+          if os.environ["RUNNER_OS"] == "macOS":
+              required["forward-ca.xml"].add("test_macos_rejects_extended_acl_on_private_key")
+              required["forward-transport.xml"].add(
+                  "test_entry_point_preserves_original_url_and_auth[httpx]"
+              )
+          if os.environ["RUNNER_OS"] == "Windows":
+              required["forward-ca.xml"].update({
+                  "test_concurrent_init_shares_one_root_across_processes",
+                  "test_windows_creates_protected_owner_dacl",
+                  "test_windows_recovers_encrypted_leaf_after_process_exit",
+                  "test_windows_refuses_broad_existing_dacl[.]",
+                  "test_windows_refuses_broad_existing_dacl[root.private.pem]",
+                  "test_windows_refuses_broad_existing_dacl[.root.pending]",
+                  "test_windows_refuses_broad_existing_dacl[.state.lock]",
+                  "test_windows_refuses_junction_ancestor",
+              })
+          for report, expected in required.items():
+              cases = ElementTree.parse(report).findall(".//testcase")
+              passed = {
+                  case.attrib["name"] for case in cases
+                  if all(case.find(tag) is None for tag in ("error", "failure", "skipped"))
+              }
+              missing = expected - passed
+              if missing:
+                  raise SystemExit(f"{report} did not pass required cases: {', '.join(sorted(missing))}")
+          PY

@@ -378,7 +378,7 @@ this in VS Code's user or workspace settings:
 Start the privacy proxy.
 
 ```bash
-privyx proxy [--host HOST] [--port PORT] [--workers N] [-u URL] [--transparent | --gateway] [--reload]
+privyx proxy [--host HOST] [--port PORT] [--workers N] [-u URL] [--transparent | --gateway | --forward] [--reload]
 ```
 
 | Option | Description |
@@ -388,17 +388,35 @@ privyx proxy [--host HOST] [--port PORT] [--workers N] [-u URL] [--transparent |
 | `--workers` | Number of server processes, at least `1`. Default: `server.workers`. More than one needs a `sqlite` file or `redis` vault, since the processes must share their sessions, and `proxy` refuses to start with a feature that keeps its state in one process. `GET /metrics` then counts only the requests of the worker that answers. |
 | `-u`, `--upstream` | Upstream provider URL. Wins over the config file. |
 | `--transparent` / `--gateway` | Forward paths to the upstream with masking on routed paths, or serve configured routes through the fixed-endpoint gateway. Default: `proxy.mode`, which is `transparent`. |
+| `--forward` | Use the authenticated loopback [forward proxy](forward-proxy.md). Overrides the configured mode. Cannot be combined with the two other mode flags. |
 | `--reload` | Restart the server when a config file in use changes. For development; an in-memory vault starts empty after each restart. |
 | `--ssl-certfile`, `--ssl-keyfile` | Serve HTTPS with this certificate and key (PEM). Both are required. |
 | `--ssl-keyfile-password` | Password for an encrypted key. |
 | `--ssl-ca-certs` | CA bundle (PEM). |
 
-Besides the proxied paths, the server answers `GET /health` and `GET /metrics` (Prometheus text), neither of which needs a
+In transparent and gateway mode, the server also answers `GET /health` and `GET /metrics` (Prometheus text), neither of which needs a
 key.
 
 On SIGTERM or Ctrl-C, and on a `--reload` restart, requests still running get
 5 s to finish. Longer ones, such as a long streamed reply, are then cut off:
 the client sees the connection close, and their ephemeral sessions are deleted.
+
+Forward mode closes active connections on shutdown. It requires one worker
+and rejects `--upstream`, `--reload` and the listener TLS options.
+
+## `privyx cert`
+
+Manage the CA at `proxy.forward.ca_dir` with the `privyx[forward]` extra.
+
+| Command | Description |
+|---|---|
+| `privyx cert init` | Create the CA once and display its fingerprint and validity. |
+| `privyx cert status` | Display the current certificate's fingerprint and validity. |
+| `privyx cert export` | Write the public CA certificate to stdout in PEM format. |
+| `privyx cert rotate` | Replace the root atomically after stopping the listener. `--yes` skips confirmation. |
+
+These commands leave system and application trust stores alone. See
+[trust and rotation](forward-proxy.md#trust-and-rotation).
 
 ## `privyx mask`
 

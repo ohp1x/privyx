@@ -173,8 +173,9 @@ changes.
 
 ### Is it safe to expose the proxy on a network?
 
-Not as it is: it has no authentication. See
-[Deployment](deployment.md#who-can-reach-it).
+Keep transparent and gateway modes behind an authenticating reverse proxy
+for [network access](deployment.md#who-can-reach-it). [Forward mode](forward-proxy.md)
+requires proxy credentials and binds only to loopback.
 
 ### Is it production-ready?
 

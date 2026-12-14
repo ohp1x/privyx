@@ -1,0 +1,17 @@
+# Install privyx[forward], set FORWARD_PROXY_PASSWORD to a private random value,
+# and follow the forward proxy guide to initialize the CA and scope client trust.
+server:
+  host: 127.0.0.1
+  port: 8787
+proxy:
+  mode: forward
+  forward:
+    auth:
+      password: ${FORWARD_PROXY_PASSWORD:-}
+    tls_interception: true
+    providers: [openai, anthropic, google]
+    # Protect a custom origin with both OpenAI formats under a shared prefix:
+    # protect:
+    #   - origin: https://llm.example.com
+    #     dialects: [openai, responses]
+    #     path_prefix: /api

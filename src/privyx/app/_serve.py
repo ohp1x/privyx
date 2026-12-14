@@ -21,6 +21,7 @@ from contextlib import AsyncExitStack, asynccontextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from privyx.core import ConfigError
 from privyx.events import AppStarting, AppStopping
 
 if TYPE_CHECKING:
@@ -60,6 +61,8 @@ def compose(
     from privyx.app._plugins import load_plugins
     from privyx.proxy._asgi import create_app
 
+    if settings.proxy.mode == "forward":
+        raise ConfigError("Forward mode must run through privyx proxy, outside ASGI and privyx run")
     load_plugins(settings, app)
     routes = masked_routes(app, settings)
     kinds = dialect_types(app, settings.proxy.routes)
@@ -381,11 +384,22 @@ async def serve(app: Privyx, watch: Sequence[Path] = ()) -> bool:
     Raises:
         ConfigError: If the app cannot be built.
     """
-    import uvicorn
-
     from privyx.observability.logging import configure_logging
 
     settings = app.settings
+    if settings.proxy.mode == "forward":
+        if watch:
+            raise ConfigError("--reload is unavailable in forward mode")
+        from privyx.proxy._forward._policy import require_extra
+
+        require_extra()
+        from privyx.app._forward import serve as serve_forward
+
+        configure_logging(settings)
+        return await serve_forward(app, settings)
+
+    import uvicorn
+
     configure_logging(settings)
     asgi, router = compose(app, settings, lifespan=False)
     changed = asyncio.Event() if watch else None

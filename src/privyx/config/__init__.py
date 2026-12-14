@@ -22,6 +22,7 @@ if TYPE_CHECKING:
         read_yaml,
         trust,
     )
+    from privyx.config._forward import ForwardOrigin, absolute_target, origin_target, safe_path
     from privyx.config._keys import Key, env_name, parse, resolve, typed
     from privyx.config._layers import Loaded, load_config, read_config
     from privyx.config._presets import CHOSEN_PRESETS
@@ -29,8 +30,10 @@ if TYPE_CHECKING:
 __all__ = [
     "ALIASES",
     "CHOSEN_PRESETS",
+    "ForwardOrigin",
     "Key",
     "Loaded",
+    "absolute_target",
     "active_config_paths",
     "discovery_disabled",
     "env_name",
@@ -40,15 +43,21 @@ __all__ = [
     "key_line",
     "load_config",
     "managed_file",
+    "origin_target",
     "parse",
     "read_config",
     "read_yaml",
     "resolve",
+    "safe_path",
     "trust",
     "typed",
 ]
 
 _LAZY = {
+    "ForwardOrigin": "privyx.config._forward:ForwardOrigin",
+    "absolute_target": "privyx.config._forward:absolute_target",
+    "origin_target": "privyx.config._forward:origin_target",
+    "safe_path": "privyx.config._forward:safe_path",
     "ALIASES": "privyx.config._env:ALIASES",
     "discovery_disabled": "privyx.config._env:discovery_disabled",
     "active_config_paths": "privyx.config._files:active_config_paths",

@@ -628,7 +628,7 @@ inline provider mapping uses its own key.
 
 | Key | Default | Description |
 |---|---|---|
-| `mode` | `transparent` | `transparent` forwards every path to the upstream origin; `gateway` serves Privyx's own endpoints and posts to one fixed URL. Same as `--transparent` / `--gateway`. |
+| `mode` | `transparent` | `transparent` forwards every path to the upstream origin; `gateway` serves Privyx's own endpoints and posts to one fixed URL. `forward` uses an explicit per-origin policy and retains the client-selected URL. Select a mode with `--transparent`, `--gateway`, or `--forward`. |
 | `routes` | twenty-seven paths | Maps each masked request path to a built-in dialect (`openai`, `anthropic`, `responses`, `embeddings`, `gemini`, `ollama`) or one registered by a configured plugin. A `*` matches any characters except `/`. A map given here replaces the default one. See [Routes](proxy.md#routes). |
 | `passthrough_unknown` | `true` | Forward paths not in `routes` unchanged. `false` answers them with `403` instead; enabled by the shipped `configs/strict.yaml`. `doctor` reports route coverage and warns on passthrough. |
 | `dlp_check` | `true` | Mask every copy of a value a request masked wherever it stands in text Privyx masks. Then, before the request goes out, look for every value it masked anywhere else in it (fields that are not masked, URLs, headers other than the credential). One found answers `422` and the request is not forwarded. Only exact signed thinking remembered from an upstream response is reinstated after the check. See [Leak check](masking.md#leak-check). |
@@ -639,8 +639,30 @@ The upstream connection (`timeout`, `connect_timeout`, `max_connections`,
 `path_mapping`, `forward_client_auth`) is set on the [provider](#provider-and-providers).
 `directive` and `cache_control` are [features](#features).
 
-[Proxy modes and routes](proxy.md) explains the two modes and when to pick
-which.
+[Proxy modes and routes](proxy.md) covers fixed-upstream operation. The
+[forward proxy guide](forward-proxy.md) covers explicit application proxying.
+
+#### `proxy.forward`
+
+| Key | Default | Description |
+|---|---|---|
+| `auth` | local Basic authentication | `username` defaults to `privyx`. Supply a private `password` of 16–256 printable ASCII characters. |
+| `tls_interception` | `false` | Explicit consent required by each HTTPS Protect rule. |
+| `ca_dir` | `~/.privyx/forward-ca` | Local CA state directory used by the listener and `privyx cert`. |
+| `upstream_ca_bundle` | empty | Origin CA bundle in PEM format. By default Privyx uses certifi. |
+| `providers` | `[]` | Exact public origins from the built-in registry. Select `openai`, `anthropic`, `google`, or `xai`. |
+| `protect` | `[]` | Entries specify an exact `origin`, supported `dialects`, and optional `path_prefix` (default empty). An explicit HTTP origin opts into credential-free, cleartext forwarding. |
+| `bypass` | `[]` | Exact HTTPS origins to tunnel without inspection. |
+| `block` | `[]` | Exact origins to refuse. Deny rules take precedence. |
+| `max_connections` | `32` | Maximum simultaneous connections. |
+| `max_header_bytes` | `32768` | Maximum request header bytes per message. |
+| `max_body_bytes` | `8388608` | Maximum request body bytes per message. |
+| `connect_timeout` | `10` | Seconds allowed for resolution, dialing or TLS handshakes. |
+| `idle_timeout` | `60` | Seconds allowed for I/O and for reading request headers or body. |
+
+Forward mode uses `proxy.routes` to select the masked paths for each allowed
+dialect, always denies unlisted routes, requires DLP and ephemeral sessions,
+and rejects tap, `server.tls`, additional workers and configured plugins.
 
 #### Upstream with a path
 

@@ -36,9 +36,12 @@ are yours to set up.
 
 ## Who can reach it
 
-Privyx has **no authentication of its own**. Whoever can open a connection to
-its port can send requests through it, with their own provider key, or with
-yours if Privyx holds one (`PRIVYX_API_KEY`).
+[Forward mode](forward-proxy.md) requires proxy credentials and binds only
+to loopback. The deployment options below apply to transparent and gateway modes.
+
+These two modes **do not authenticate clients**. Anyone who can reach the
+port can send requests with their own provider key or with yours if Privyx
+holds one (`PRIVYX_API_KEY`).
 
 | Setup | How access is limited |
 |---|---|

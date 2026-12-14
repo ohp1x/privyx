@@ -115,6 +115,8 @@ class Agents:
             target, args = expanded
             loaded = run_settings(self._app, agent=target, **options)
         settings, sources = loaded.settings, loaded.sources
+        if settings.proxy.mode == "forward":
+            raise ConfigError("Forward mode must run through privyx proxy, outside privyx run")
         spec = launch_target(self._app, settings, target, env_vars=env_vars, sources=sources)
         all_env_vars = tuple(spec.env_vars) + tuple(env_vars)
         # No variable and no argument of its type's points the tool at the proxy.

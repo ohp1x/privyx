@@ -44,3 +44,5 @@ class Exchange:
     started: float = 0.0
     #: Its tracing span, when tracing is on.
     span: Any = None
+    #: Route selected at the forward transport boundary after origin authorization.
+    forward_route: str | None = None

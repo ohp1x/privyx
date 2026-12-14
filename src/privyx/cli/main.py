@@ -24,6 +24,10 @@ from privyx.version import __version__
 COMMANDS: dict[str, tuple[str, str]] = {
     "run": ("privyx.cli.commands.run:run", "Run TARGET with its traffic routed through Privyx."),
     "proxy": ("privyx.cli.commands.proxy:proxy", "Start the privacy proxy server."),
+    "cert": (
+        "privyx.cli.commands.cert:cert",
+        "Manage the forward proxy CA and export its public certificate.",
+    ),
     "mask": ("privyx.cli.commands.mask:mask", "Replace sensitive values with tokens, reversibly."),
     "unmask": (
         "privyx.cli.commands.mask:unmask",

@@ -24,6 +24,7 @@ import click
     default=None,
     help="Serve a drop-in transparent proxy (all paths) or the chat-only gateway.",
 )
+@click.option("--forward", is_flag=True, help="Serve an authenticated loopback forward proxy.")
 @click.option(
     "--reload",
     "reload_on_change",
@@ -42,6 +43,7 @@ def proxy(
     upstream: str | None,
     transparent_mode: bool | None,
     reload_on_change: bool,
+    forward: bool = False,
     ssl_certfile: str | None = None,
     ssl_keyfile: str | None = None,
     ssl_keyfile_password: str | None = None,
@@ -52,6 +54,8 @@ def proxy(
     from privyx.config import active_config_paths
     from privyx.core import PrivyxError
 
+    if forward and transparent_mode is not None:
+        raise click.UsageError("--forward cannot be combined with --transparent or --gateway")
     extra: dict[str, Any] = {}
     server: dict[str, Any] = {
         key: value
@@ -60,7 +64,9 @@ def proxy(
     }
     if upstream is not None:
         extra["upstream_url"] = upstream  # the base URL of the provider in use
-    if transparent_mode is not None:
+    if forward:
+        extra["proxy"] = {"mode": "forward"}
+    elif transparent_mode is not None:
         extra["proxy"] = {"mode": "transparent" if transparent_mode else "gateway"}
     tls_extra: dict[str, Any] = {}
     if ssl_certfile is not None:
@@ -79,6 +85,8 @@ def proxy(
     try:
         app = Privyx(**extra)
         settings = app.settings
+        if settings.proxy.mode == "forward" and reload_on_change:
+            raise click.UsageError("--reload is unavailable in forward mode")
         watch_paths = active_config_paths() if reload_on_change else []
     except PrivyxError as exc:
         click.echo(f"Error: {exc}", err=True)

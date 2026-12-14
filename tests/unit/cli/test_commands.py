@@ -2755,7 +2755,7 @@ def test_config_show_masks_secrets(
 
 
 def test_cli_exposes_every_documented_command(runner: CliRunner) -> None:
-    """The CLI tree: 14 commands; the names of earlier versions run, hidden."""
+    """The CLI tree: 15 commands; the names of earlier versions run, hidden."""
     from privyx.cli.main import COMMANDS
 
     result = runner.invoke(cli, ["--help"])
@@ -2765,6 +2765,7 @@ def test_cli_exposes_every_documented_command(runner: CliRunner) -> None:
     assert listed == [
         "run",
         "proxy",
+        "cert",
         "mask",
         "unmask",
         "detect",

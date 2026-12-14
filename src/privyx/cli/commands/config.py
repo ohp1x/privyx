@@ -37,10 +37,12 @@ def _summary() -> None:
         fail(exc)
     click.echo(f"Privyx {__version__}")
     click.echo(f"  Server: {settings.server.host}:{settings.server.port}")
-    # The resolved URL, not the raw field: an empty base_url means the
-    # type's default, and printing it blank would be misleading.
-    click.echo(f"  Upstream: {redact(resolve_base_url(settings), 'url')}")
-    click.echo(f"  Provider: {settings.provider.type}")
+    if settings.proxy.mode == "forward":
+        click.echo("  Mode: forward")
+        click.echo("  Upstream: per request")
+    else:
+        click.echo(f"  Upstream: {redact(resolve_base_url(settings), 'url')}")
+        click.echo(f"  Provider: {settings.provider.type}")
     click.echo(f"  Vault: {settings.vault.type}")
     click.echo(f"  Session: {settings.session.strategy}")
     click.echo(f"  Detectors: {settings.detector_type}")

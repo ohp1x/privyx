@@ -30,8 +30,9 @@ Client ──► [Privyx] ──► Provider
 ```
 
 - **The client is trusted with its own data.** It sends original values and
-  gets original values back. Privyx does not authenticate clients, so anyone
-  who can reach it is, to Privyx, that client.
+  gets original values back. Transparent and gateway modes trust anyone
+  who can reach the listener. [Forward mode](../guide/forward-proxy.md)
+  requires proxy credentials and accepts only loopback connections.
 - **The provider is not trusted with original values.** It should receive
   tokens in their place. That is the point.
 - **The vault is trusted**, and must be protected like a credential store,
@@ -79,8 +80,8 @@ Client ──► [Privyx] ──► Provider
 
 ## Out of scope
 
-- **Authentication, authorization, and multi-tenancy.** Privyx trusts whoever
-  can reach it.
+- **Per-user access control and multi-tenancy.** The forward proxy password
+  grants access to the listener. It does not identify individual users.
 - **Prompt injection.** Tool-call arguments are restored before your tool
   runs, so a tool that sends data elsewhere sends real values.
 - **The client's side.** Transcripts, terminals, and logs of the client hold
