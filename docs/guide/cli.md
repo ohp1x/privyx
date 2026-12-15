@@ -597,7 +597,7 @@ block in `privyx.yaml` replaces the terms it includes; move them into it.
 
 ## `privyx doctor`
 
-Build every configured component and push a request through it: plugins,
+Outside forward mode, build configured components and push a sample through them: plugins,
 detector, vault (a real write and read), provider, proxy, and streaming
 restore. The `permissions` check fails when the SQLite vault, the audit log,
 the anchor key file, or `~/.privyx/settings.yaml` allows any access beyond
@@ -612,6 +612,21 @@ the checks as a JSON list instead, each with its `name`, `ok`, and `message`.
 In transparent mode with a nonempty `strip_prefix`, the routes check explains
 that paths outside the prefix return `404` before route matching or the action
 for unlisted paths.
+
+With `proxy.mode: forward`, doctor checks the local listener configuration
+using the same startup rules for the forward extra, loopback bind address,
+proxy authentication, destination policy and TLS consent. It reads the
+upstream trust bundle and, for HTTPS Protect, verifies that the private
+interception CA is present and valid. HTTP Protect and HTTPS Bypass alone
+need no interception CA. The routes check lists Protect paths and
+unmasked HTTPS Bypass origins from `privyx config routes`, plus the explicit
+Block origins and the default deny rule.
+
+Forward diagnostics read local settings and certificate material. They
+skip the component probes, leave certificate files and
+trust stores untouched, and make no provider requests. A passing result
+indicates configuration readiness. Confirm listener availability,
+application routing and client trust with a live application check.
 
 The `plugins` check counts the registered non-built-in components and lists
 their names by kind, matching the component inventory in [`privyx plugin list`](#privyx-plugin).

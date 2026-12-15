@@ -14,6 +14,7 @@ providers your application needs. Start the listener after creating the CA.
 ```sh
 privyx -c forward.yaml cert init
 privyx -c forward.yaml cert export > privyx-public-ca.pem
+privyx -c forward.yaml doctor
 privyx -c forward.yaml proxy --forward
 ```
 

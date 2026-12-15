@@ -73,6 +73,9 @@ class Diagnostics:
 
 
 def _doctor(settings: Settings, app: Privyx) -> list[Checked]:
+    if settings.proxy.mode == "forward":
+        return _check_forward(settings, app)
+
     auto = settings.anchor.model_dump().get("secret") == "auto"
     if auto:
         # A diagnosis must not create ~/.privyx/anchor.key: check with a key of its own.
@@ -101,6 +104,63 @@ def _doctor(settings: Settings, app: Privyx) -> list[Checked]:
             ok, msg = False, f"{type(exc).__name__}: {exc}"
         found.append(Checked(name, ok, msg))
     return found
+
+
+def _check_forward(settings: Settings, app: Privyx) -> list[Checked]:
+    """Check local listener configuration without starting the app or probing traffic."""
+    from privyx.core import ConfigError
+    from privyx.proxy._forward._policy import require_extra, validate
+
+    try:
+        require_extra()
+        from privyx.app._forward import load_tls
+
+        protected, _ = validate(settings)
+        _, certificate = load_tls(settings, protected, cleanup_pending=False)
+    except ConfigError as exc:
+        readiness = Checked("forward readiness", False, str(exc))
+    except (ImportError, OSError, RuntimeError, ValueError) as exc:
+        readiness = Checked(
+            "forward readiness", False, f"Cannot load forward setup: {type(exc).__name__}"
+        )
+    else:
+        ca = "interception CA loaded" if certificate else "interception CA unnecessary"
+        readiness = Checked(
+            "forward readiness",
+            True,
+            f"Local listener settings and upstream trust bundle validated ({ca}).",
+        )
+
+    try:
+        report = app.config.routes()
+    except ConfigError as exc:
+        routes = Checked("routes", False, str(exc))
+    else:
+        protect = ", ".join(
+            f"{path} ({dialect})"
+            for path, dialect in sorted(report.routes.items())
+            if dialect != "bypass"
+        )
+        bypass = ", ".join(
+            path for path, dialect in sorted(report.routes.items()) if dialect == "bypass"
+        )
+        block = ", ".join(sorted(set(settings.proxy.forward.block)))
+        routes = Checked(
+            "routes",
+            True,
+            f"Protect: {protect or 'none'}. Bypass (unmasked HTTPS): {bypass or 'none'}. "
+            f"Block: {block + ', ' if block else ''}unlisted origins and unlisted Protect paths.",
+        )
+    return [
+        readiness,
+        routes,
+        Checked(
+            "traffic",
+            True,
+            "Skipped: configuration only. Application traffic, client trust and listener "
+            "availability require a live check.",
+        ),
+    ]
 
 
 def _check_plugins(settings: Settings, app: Privyx) -> tuple[bool, str]:

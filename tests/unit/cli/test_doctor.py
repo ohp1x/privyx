@@ -547,3 +547,184 @@ def test_doctor_moves_files_out_of_a_shared_folder_instead_of_closing_it(
 
     assert f"{shared} (0o777) lets others write there: move audit.log to a folder" in result.output
     assert f"chmod 700 {shared}" not in result.output
+
+
+@pytest.fixture
+def forward_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict:
+    def no_network(*args, **kwargs):
+        pytest.fail("forward doctor opened a listener or contacted an upstream")
+
+    monkeypatch.setattr("socket.socket.bind", no_network)
+    monkeypatch.setattr("socket.socket.connect", no_network)
+    monkeypatch.setattr("socket.getaddrinfo", no_network)
+    return {
+        "proxy": {
+            "mode": "forward",
+            "passthrough_unknown": True,
+            "forward": {
+                "auth": {"username": "test-user", "password": "example-proxy-password"},
+                "ca_dir": str(tmp_path.resolve() / "ca"),
+                "protect": [
+                    {
+                        "origin": "http://llm.example.test:8080",
+                        "dialects": ["openai"],
+                        "path_prefix": "/api",
+                    }
+                ],
+                "bypass": ["https://assets.example.test", "https://blocked.example.test"],
+                "block": ["https://blocked.example.test"],
+            },
+        }
+    }
+
+
+def _forward_cli(config: dict, *args: str):
+    import yaml
+
+    Path("forward.yaml").write_text(yaml.safe_dump(config), encoding="utf-8")
+    return CliRunner().invoke(cli, ["-c", "forward.yaml", *args])
+
+
+def _forward_checks(config: dict, *, exit_code: int = 0) -> dict:
+    result = _forward_cli(config, "doctor", "--json")
+    assert result.exit_code == exit_code, result.output
+    checks = json.loads(result.stdout)
+    assert all(check.keys() == {"name", "ok", "message"} for check in checks)
+    auth = config["proxy"]["forward"]["auth"]
+    assert all(value not in result.output for value in auth.values())
+    return {check["name"]: check for check in checks}
+
+
+def test_forward_doctor_reports_effective_routes_without_a_ca(forward_config: dict) -> None:
+    pytest.importorskip("cryptography")
+    found = _forward_checks(forward_config)
+    readiness = found["forward readiness"]
+    assert readiness["ok"] and "interception CA unnecessary" in readiness["message"]
+    assert found["traffic"]["ok"] and "Skipped: configuration only" in found["traffic"]["message"]
+
+    result = _forward_cli(forward_config, "config", "routes", "--json")
+    assert result.exit_code == 0, result.output
+    report = json.loads(result.stdout)
+    message = found["routes"]["message"]
+    assert found["routes"]["ok"]
+    for route in report["routes"]:
+        path, dialect = route["path"], route["dialect"]
+        assert (path if dialect == "bypass" else f"{path} ({dialect})") in message
+    assert "Protect: http://llm.example.test:8080/api/chat/completions (openai)" in message
+    assert "Bypass (unmasked HTTPS): https://assets.example.test." in message
+    assert (
+        "Block: https://blocked.example.test, unlisted origins and unlisted Protect paths"
+        in message
+    )
+    assert report["other"] == "403"
+    assert not Path(forward_config["proxy"]["forward"]["ca_dir"]).exists()
+
+
+@pytest.mark.parametrize(
+    ("failure", "expected"),
+    [
+        ("missing extra", "privyx[forward] extra"),
+        ("non-loopback", "server.host to be 127.0.0.1 or ::1"),
+        ("username", "printable ASCII proxy username"),
+        ("password", "private 16–256 character ASCII secret"),
+        ("ambiguous origin", "both Protect and Bypass"),
+        ("no TLS consent", "tls_interception: true"),
+        ("missing CA", "Forward CA is not initialized"),
+        ("corrupt CA", "invalid certificate or key"),
+        ("missing bundle", "Cannot load proxy.forward.upstream_ca_bundle"),
+        ("invalid bundle", "Cannot load proxy.forward.upstream_ca_bundle"),
+        ("local CA in bundle", "cannot also be trusted as an upstream CA"),
+    ],
+)
+def test_forward_doctor_reports_startup_errors(
+    forward_config: dict, monkeypatch: pytest.MonkeyPatch, failure: str, expected: str
+) -> None:
+    from privyx.security import ForwardCA
+
+    forward = forward_config["proxy"]["forward"]
+    ca_path = Path(forward["ca_dir"])
+    bundle = Path("upstream.pem")
+    if failure == "missing extra":
+        from importlib.util import find_spec
+
+        monkeypatch.setattr(
+            "importlib.util.find_spec",
+            lambda module: None if module == "cryptography" else find_spec(module),
+        )
+    else:
+        pytest.importorskip("cryptography")
+
+    if failure == "non-loopback":
+        forward_config["server"] = {"host": "0.0.0.0"}
+    elif failure == "username":
+        forward["auth"]["username"] = "user:invalid"
+    elif failure == "password":
+        forward["auth"]["password"] = "too-short"
+    elif failure == "ambiguous origin":
+        forward["protect"][0]["origin"] = "https://assets.example.test"
+    elif failure in {"no TLS consent", "missing CA", "corrupt CA", "local CA in bundle"}:
+        forward["protect"][0]["origin"] = "https://llm.example.test"
+        forward["tls_interception"] = failure != "no TLS consent"
+        if failure in {"corrupt CA", "local CA in bundle"}:
+            root = ForwardCA(ca_path).init()
+            if failure == "corrupt CA":
+                (ca_path / "root.private.pem").write_bytes(b"damaged-test-material")
+            else:
+                bundle.write_bytes(root.public_pem)
+                forward["upstream_ca_bundle"] = str(bundle)
+    elif failure in {"missing bundle", "invalid bundle"}:
+        forward["upstream_ca_bundle"] = str(bundle)
+        if failure == "invalid bundle":
+            bundle.write_bytes(b"invalid-test-bundle")
+
+    before = {path.name: path.read_bytes() for path in ca_path.glob("*")}
+    result = _forward_checks(forward_config, exit_code=1)["forward readiness"]
+    assert not result["ok"]
+    assert expected in result["message"]
+    assert "damaged-test-material" not in result["message"]
+    assert {path.name: path.read_bytes() for path in ca_path.glob("*")} == before
+    assert ca_path.exists() == bool(before)
+
+
+@pytest.mark.parametrize("valid_staging", [True, False])
+def test_forward_doctor_checks_https_staging_without_cleaning(
+    forward_config: dict, valid_staging: bool
+) -> None:
+    from privyx.security import ForwardCA, ForwardCAError
+
+    pytest.importorskip("cryptography")
+    forward = forward_config["proxy"]["forward"]
+    forward["protect"][0]["origin"] = "https://llm.example.test"
+    forward["tls_interception"] = True
+    ca_path = Path(forward["ca_dir"])
+    ca = ForwardCA(ca_path)
+    status = ca.init()
+    pending = ca_path / ".root.pending"
+    if os.name == "nt" and valid_staging:
+        windows = importlib.import_module("privyx.security._forward_ca_windows")
+        with windows.open_state(ca_path, create=False) as state:
+            with state.open_file(
+                pending.name, windows.win32con.GENERIC_WRITE, windows.win32con.CREATE_NEW
+            ):
+                pass
+    else:
+        pending.write_bytes(b"interrupted staging fixture")
+        if os.name == "posix":
+            pending.chmod(0o600 if valid_staging else 0o644)
+
+    staged = pending.read_bytes()
+    mode = pending.stat().st_mode
+    check = _forward_checks(forward_config, exit_code=int(not valid_staging))["forward readiness"]
+    assert check["ok"] is valid_staging
+    assert pending.read_bytes() == staged
+    assert pending.stat().st_mode == mode
+    assert ca.status() == status
+    if valid_staging:
+        assert "interception CA loaded" in check["message"]
+        assert ca.load() == status
+        assert not pending.exists()
+    else:
+        assert "permissions" in check["message"]
+        with pytest.raises(ForwardCAError, match="permissions"):
+            ca.load()
+        assert pending.read_bytes() == staged

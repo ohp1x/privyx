@@ -210,10 +210,17 @@ class WindowsState:
                 raise
             return None
 
-    def remove(self, name: str) -> None:
+    def check_staging_file(self, name: str, *, cleanup: bool) -> None:
         try:
+            # Check cleanup eligibility while holding the validated file handle.
             with self.open_file(name, win32con.DELETE, win32con.OPEN_EXISTING) as handle:
-                win32file.SetFileInformationByHandle(handle, win32file.FileDispositionInfo, True)
+                attributes = win32file.GetFileInformationByHandle(handle)[0]
+                if attributes & win32con.FILE_ATTRIBUTE_READONLY:
+                    raise OSError("Cannot remove a read-only forward CA staging file.")
+                if cleanup:
+                    win32file.SetFileInformationByHandle(
+                        handle, win32file.FileDispositionInfo, True
+                    )
         except pywintypes.error as exc:
             if exc.winerror not in _MISSING:
                 raise
@@ -246,14 +253,14 @@ class WindowsState:
                 win32file.SetFileInformationByHandle(handle, win32file.FileDispositionInfo, True)
                 raise
 
-    def discard_leaf_files(self) -> None:
-        self.remove(_LEAF_KEY)
-        self.remove(_LEAF_CERT)
+    def check_leaf_files(self, *, cleanup: bool) -> None:
+        self.check_staging_file(_LEAF_KEY, cleanup=cleanup)
+        self.check_staging_file(_LEAF_CERT, cleanup=cleanup)
 
     def load_leaf(
         self, context: ssl.SSLContext, certificate: bytes, encrypted_key: bytes, password: bytes
     ) -> None:
-        self.discard_leaf_files()
+        self.check_leaf_files(cleanup=True)
         try:
             for name, data in ((_LEAF_CERT, certificate), (_LEAF_KEY, encrypted_key)):
                 with self.open_file(name, win32con.GENERIC_WRITE, win32con.CREATE_NEW) as handle:
@@ -266,4 +273,4 @@ class WindowsState:
             ):
                 context.load_cert_chain(self.path / _LEAF_CERT, self.path / _LEAF_KEY, password)
         finally:
-            self.discard_leaf_files()
+            self.check_leaf_files(cleanup=True)

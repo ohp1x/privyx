@@ -80,18 +80,18 @@ class ForwardCA:
         """Create a root once, or return the identity already on disk."""
         with self._state(create=True, exclusive=True) as directory:
             assert directory is not None
-            _remove_pending(directory)
+            _check_pending(directory, cleanup=True)
             root = _read_root(directory)
             if root is None:
                 root = _new_root(_now())
                 _publish_root(directory, root)
             return root.status
 
-    def load(self) -> ForwardCAStatus:
-        """Discard interrupted staging and require a currently valid root."""
-        with self._state(exclusive=True) as directory:
+    def load(self, *, cleanup_pending: bool = True) -> ForwardCAStatus:
+        """Validate the root and staging files, optionally discarding staging."""
+        with self._state(exclusive=cleanup_pending) as directory:
             if directory is not None:
-                _remove_pending(directory)
+                _check_pending(directory, cleanup=cleanup_pending)
             root = _require_root(directory)
             root.check_validity(_now())
             return root.status
@@ -107,7 +107,7 @@ class ForwardCA:
         with self._state(exclusive=True) as directory:
             _require_root(directory)
             assert directory is not None
-            _remove_pending(directory)
+            _check_pending(directory, cleanup=True)
             root = _new_root(_now())
             _publish_root(directory, root)
             with self._cache_lock:
@@ -382,10 +382,10 @@ def _private_pem(key: EllipticCurvePrivateKey, password: bytes | None = None) ->
     )
 
 
-def _remove_pending(directory: _State) -> None:
+def _check_pending(directory: _State, *, cleanup: bool) -> None:
     if not isinstance(directory, int):
-        directory.remove(_PENDING)
-        directory.discard_leaf_files()
+        directory.check_staging_file(_PENDING, cleanup=cleanup)
+        directory.check_leaf_files(cleanup=cleanup)
         return
     try:
         fd = os.open(_PENDING, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
@@ -393,8 +393,9 @@ def _remove_pending(directory: _State) -> None:
         return
     try:
         _check_private(fd, 0o600)
-        os.unlink(_PENDING, dir_fd=directory)
-        os.fsync(directory)
+        if cleanup:
+            os.unlink(_PENDING, dir_fd=directory)
+            os.fsync(directory)
     finally:
         os.close(fd)
 

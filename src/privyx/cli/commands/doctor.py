@@ -16,9 +16,9 @@ from privyx.cli._options import json_option
 def doctor(as_json: bool) -> None:
     """Run diagnostic checks system-wide.
 
-    Each check exercises the configured component: the vault round-trips a
-    session, the proxy masks a sample request, a stream restores a pseudonym
-    split across chunks.  Exits 1 when a check fails.
+    Forward mode checks local listener settings, routes and TLS material.
+    Other modes exercise components with a vault session, a sample request
+    and a pseudonym split across chunks. Exits 1 when a check fails.
     """
     from privyx.app import Privyx
 
