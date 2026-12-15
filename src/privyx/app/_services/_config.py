@@ -309,6 +309,32 @@ class Config:
             other_action = "403"
         return Routes(proxy.mode, resolve_base_url(settings), table, _OTHER_PATHS[other_action])
 
+    def check_forward_route(self, url: str) -> tuple[str, str | None]:
+        """Preview the routing decision and dialect for one forward proxy URL."""
+        from privyx.config import absolute_target, load_config, safe_path
+        from privyx.proxy._forward._policy import policy
+        from privyx.proxy._routing import matched_route
+
+        # Only routing settings are needed. Skip plugin and secret resolver setup.
+        settings = load_config(self._app._config, types=self._app._registries)
+        if settings.proxy.mode != "forward":
+            raise ConfigError("--check requires proxy.mode: forward")
+        try:
+            origin, path, _ = absolute_target(url)
+        except ValueError:
+            raise ConfigError(
+                "--check requires a valid absolute HTTP or HTTPS URL without credentials"
+            ) from None
+        protected, bypass = policy(settings)
+        if origin in bypass:
+            return "Bypass", None
+        routes = protected.get(origin)
+        if routes is not None and safe_path(path):
+            match = matched_route(path, routes, aliases=False)
+            if match is not None:
+                return "Protect", routes[match]
+        return "Block", None
+
     def _target(self, scope: str, file: Path | None) -> Path:
         """The file a change goes to.
 

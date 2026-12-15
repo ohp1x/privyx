@@ -352,7 +352,8 @@ def _count(n: int, noun: str) -> str:
 
 @config.command("routes")
 @json_option
-def routes(as_json: bool) -> None:
+@click.option("--check", metavar="URL", help="Preview the forward route for one URL offline.")
+def routes(as_json: bool, check: str | None) -> None:
     """Show which request paths are masked, and with which wire schema."""
     from privyx.app import Privyx
     from privyx.core import PrivyxError
@@ -361,10 +362,23 @@ def routes(as_json: bool) -> None:
     try:
         with report_diagnostics() if as_json else nullcontext():
             app = Privyx()
-            found = app.config.routes()
-            mapping = app.settings.provider.path_mapping
+            if check is not None:
+                decision, dialect = app.config.check_forward_route(check)
+            else:
+                found = app.config.routes()
+                mapping = app.settings.provider.path_mapping
     except PrivyxError as exc:
         fail(exc)
+    if check is not None:
+        if as_json:
+            preview = {"decision": decision, "scope": "routing"}
+            if dialect is not None:
+                preview["dialect"] = dialect
+            click.echo(json.dumps(preview, indent=2))
+        else:
+            detail = f" ({dialect})" if dialect is not None else ""
+            click.echo(f"{decision}{detail}\nRouting only.")
+        return
     prefix = (
         mapping.strip_prefix if found.mode == "transparent" and mapping.mode == "prefix" else ""
     )
