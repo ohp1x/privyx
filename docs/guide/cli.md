@@ -415,6 +415,22 @@ Manage the CA at `proxy.forward.ca_dir` with the `privyx[forward]` extra.
 | `privyx cert export` | Write the public CA certificate to stdout in PEM format. |
 | `privyx cert rotate` | Replace the root atomically after stopping the listener. `--yes` skips confirmation. |
 
+Use `privyx cert status --json` to write the public SHA-256 `fingerprint` and
+ISO 8601 UTC timestamps `not_before` and `not_after` to stdout. Plugin startup
+messages go to stderr in JSON mode. Without an expiry check, a readable
+certificate can be reported even after expiry.
+
+Use `privyx cert status --check-expiry DAYS` to check the remaining lifetime.
+`DAYS` is a non-negative integer. The command exits 1 when the CA is expired
+or expires at or before the current UTC time plus `DAYS` × 24 hours, and 0
+when it expires later. Use 0 to check for expiry at the current instant.
+Combine both flags to get JSON even when the expiry check exits 1.
+Missing or damaged CA state exits 1 with a diagnostic on stderr and no
+status on stdout. Invalid arguments exit 2.
+
+The monitoring options read the configured CA directory without resolving
+password-manager references or modifying CA state.
+
 These commands leave system and application trust stores alone. See
 [trust and rotation](forward-proxy.md#trust-and-rotation).
 
