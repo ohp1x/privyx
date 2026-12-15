@@ -372,16 +372,36 @@ async def _proxy(
         path.write_text(yaml.safe_dump(config))
         # Inject DNS and the loopback address rule only within the test process.
         launch = """
+import asyncio
 import json
+import signal
 import sys
+from contextlib import asynccontextmanager
+from threading import Thread
 from privyx.cli.main import cli
 from privyx.app import _forward
 from privyx.proxy._forward._egress import Egress
 allowed = {tuple(target) for target in json.loads(sys.argv.pop(1))}
+listen = _forward.listening
+
 async def resolve(host, port):
     assert (host, port) in allowed
     return ("127.0.0.1",)
+
+@asynccontextmanager
+async def listen_until_stdin_closes(*args, **kwargs):
+    async with listen(*args, **kwargs) as port:
+        loop = asyncio.get_running_loop()
+
+        def request_shutdown():
+            sys.stdin.buffer.read(1)
+            loop.call_soon_threadsafe(signal.raise_signal, signal.SIGINT)
+
+        Thread(target=request_shutdown, daemon=True).start()
+        yield port
+
 _forward.Egress = lambda: Egress(resolve, lambda address: str(address) == "127.0.0.1")
+_forward.listening = listen_until_stdin_closes
 cli()
 """
         trap = _Server()
@@ -429,6 +449,7 @@ async def _cli_proxy(
         str(path),
         "proxy",
         "--forward",
+        stdin=asyncio.subprocess.PIPE,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
         env=environment,
@@ -445,10 +466,15 @@ async def _cli_proxy(
                 pytest.fail(err.decode())
         yield ProxyLab(url, int(url.rsplit(":", 1)[1]), ca, tmp / "audit.jsonl", [], [])
     finally:
-        if proc.returncode is None:
-            proc.terminate()
-        async with asyncio.timeout(10):
-            _, err = await proc.communicate()
+        # Closing stdin asks the child to run its shutdown handler on every OS.
+        try:
+            async with asyncio.timeout(10):
+                _, err = await proc.communicate()
+        except TimeoutError:
+            if proc.returncode is None:
+                proc.kill()
+            await proc.communicate()
+            raise
         assert proc.returncode == 0, err.decode()
     assert not (tmp / "must-not-write.keys").exists()
 
