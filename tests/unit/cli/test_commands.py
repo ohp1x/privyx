@@ -110,7 +110,9 @@ def test_detect_without_text_exits_nonzero(runner: CliRunner) -> None:
     assert result.stderr == ""
 
 
-@pytest.mark.parametrize("options", [[], ["--json"]], ids=["text", "json"])
+@pytest.mark.parametrize(
+    "options", [[], ["--json"], ["--explain", "--transform"]], ids=["text", "json", "combined"]
+)
 def test_detect_reports_bad_config(runner: CliRunner, tmp_path: Path, options: list[str]) -> None:
     config = tmp_path / "c.yaml"
     config.write_text(
@@ -181,7 +183,13 @@ def test_detect_json_applies_policy_unless_disabled(runner: CliRunner, tmp_path:
 
 @pytest.mark.parametrize(
     "options",
-    [["--transform", "text"], ["--explain", "text"], ["--pattern", "[a-z]"], ["--entity", "EMAIL"]],
+    [
+        ["--transform", "text"],
+        ["--explain", "text"],
+        ["--explain", "--transform", "text"],
+        ["--pattern", "[a-z]"],
+        ["--entity", "EMAIL"],
+    ],
 )
 def test_detect_json_rejects_incompatible_options(runner: CliRunner, options: list[str]) -> None:
     result = runner.invoke(cli, ["detect", "--json", *options])
@@ -230,6 +238,36 @@ def test_detect_explain_names_the_detector_and_the_policy(
         "        found by  tickets (regex): pattern TICKET",
         "        not masked: the strict policy masks only the types in policy.allowed",
     ]
+
+
+@pytest.mark.parametrize(
+    ("text", "options", "has_preview"),
+    [
+        (f"apollo mail {EMAIL}", [], True),
+        ("apollo", ["--no-policy"], True),
+        ("apollo", [], False),
+        ("ordinary text", [], False),
+    ],
+)
+def test_detect_explain_and_transform_shows_the_same_preview(
+    runner: CliRunner, tmp_path: Path, text: str, options: list[str], has_preview: bool
+) -> None:
+    config = tmp_path / "c.yaml"
+    config.write_text(
+        "detectors:\n  regex:\n    terms: {PROJECT: [apollo]}\n"
+        "policy:\n  type: strict\n  allowed: [EMAIL]\n"
+        "anchor:\n  secret: ''\n",
+        encoding="utf-8",
+    )
+    args = ["-c", str(config), "detect", *options, text]
+    explained = runner.invoke(cli, [*args, "--explain"])
+    transformed = runner.invoke(cli, [*args, "--transform"])
+    combined = runner.invoke(cli, [*args, "--explain", "--transform"])
+    assert explained.exit_code == transformed.exit_code == combined.exit_code == 0
+    assert explained.stderr == transformed.stderr == combined.stderr == ""
+    _, separator, preview = transformed.stdout.partition("\n\n")
+    assert bool(separator) == has_preview
+    assert combined.stdout == explained.stdout + ("\n" + preview if has_preview else "")
 
 
 def test_detect_explain_shows_a_partly_masked_span(runner: CliRunner, tmp_path: Path) -> None:

@@ -511,7 +511,7 @@ echo "mail alice@example.com" | privyx detect --stdin
 
 | Option | Description |
 |---|---|
-| `--transform` | Also print the masked text. |
+| `--transform` | Also print the masked text when there are spans to mask. Combine with `--explain` to see the reasons and the preview. |
 | `--policy` / `--no-policy` | Apply the configured policy (default) or show every detection. |
 | `--explain` | For each span, the detector and rule that found it (a built-in pattern, your `patterns`, or your `terms`) and whether the policy masks all of it, part of it, or none. |
 | `--stdin` | Read the text from standard input. |
