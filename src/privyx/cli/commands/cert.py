@@ -2,10 +2,16 @@
 
 from __future__ import annotations
 
+import json
+import sys
+from contextlib import nullcontext
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 import click
+
+from privyx.cli._options import json_option, report_diagnostics
 
 if TYPE_CHECKING:
     from privyx.security import ForwardCAStatus
@@ -16,7 +22,7 @@ def cert() -> None:
     """Manage the forward proxy CA and export its public certificate."""
 
 
-def _operate(action: str) -> ForwardCAStatus:
+def _operate(action: str, *, offline: bool = False) -> ForwardCAStatus:
     from importlib.util import find_spec
 
     from privyx.app import Privyx
@@ -27,7 +33,11 @@ def _operate(action: str) -> ForwardCAStatus:
             raise click.ClickException("CA management requires the privyx[forward] extra")
         from privyx.security import ForwardCA, ForwardCAError
 
-        ca = ForwardCA(Path(Privyx().settings.proxy.forward.ca_dir).expanduser())
+        app = Privyx()
+        ca_dir = (
+            app.config.get("proxy.forward.ca_dir") if offline else app.settings.proxy.forward.ca_dir
+        )
+        ca = ForwardCA(Path(ca_dir).expanduser())
         try:
             if action == "init":
                 return ca.init()
@@ -56,9 +66,36 @@ def init() -> None:
 
 
 @cert.command()
-def status() -> None:
+@json_option
+@click.option(
+    "--check-expiry",
+    type=click.IntRange(min=0),
+    metavar="DAYS",
+    help="Exit 1 if the CA expires within DAYS (inclusive) or has already expired.",
+)
+def status(as_json: bool, check_expiry: int | None) -> None:
     """Show the current public certificate's fingerprint and validity."""
-    _status(_operate("status"))
+    with report_diagnostics() if as_json else nullcontext():
+        current = _operate("status", offline=as_json or check_expiry is not None)
+    if as_json:
+        click.echo(
+            json.dumps(
+                {
+                    "fingerprint": current.fingerprint,
+                    "not_before": current.not_before.isoformat(),
+                    "not_after": current.not_after.isoformat(),
+                },
+                indent=2,
+            )
+        )
+    else:
+        _status(current)
+    if check_expiry is not None:
+        remaining = current.not_after - datetime.now(UTC)
+        # Every possible remaining lifetime fits in timedelta's range.
+        threshold = timedelta(days=min(check_expiry, timedelta.max.days))
+        if remaining <= threshold:
+            sys.exit(1)
 
 
 @cert.command()

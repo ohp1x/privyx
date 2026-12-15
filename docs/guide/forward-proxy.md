@@ -55,6 +55,12 @@ certificates beyond these provider names if its key is compromised, so keep the
 state directory private and remove the root from all applications if it is no
 longer in use.
 
+To schedule manual rotation, run
+`privyx -c forward.yaml cert status --json --check-expiry 30`.
+The command flags a certificate with 30 days or less remaining.
+See the [CLI reference](cli.md#privyx-cert) for exit codes and how to
+distinguish expiry from missing or damaged CA state.
+
 For a planned rotation, stop the listener, record its old fingerprint, run
 `privyx cert rotate`, export the new public certificate, and update each
 client's trust. Remove the retired certificate by fingerprint and restart the
