@@ -10,8 +10,8 @@ import shutil
 import socket
 import ssl
 import sys
-from collections.abc import AsyncIterator, Coroutine
-from contextlib import asynccontextmanager, suppress
+from collections.abc import AsyncIterator, Callable, Coroutine
+from contextlib import AsyncExitStack, asynccontextmanager, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -158,9 +158,15 @@ class SeenRequest:
     body: bytes
 
 
+FixtureResponse = Callable[[SeenRequest], tuple[bytes, bytes]]
+
+
 class Provider:
-    def __init__(self, context: ssl.SSLContext | None, pause: str = "") -> None:
+    def __init__(
+        self, context: ssl.SSLContext | None, pause: str = "", reply: FixtureResponse | None = None
+    ) -> None:
         self.context = context
+        self.reply = reply
         self.status = 200
         self.location = ""
         self.failure: str | None = None
@@ -186,8 +192,28 @@ class Provider:
         conn = h11.Connection(h11.SERVER)
         request = await read_head(conn, read, 16384)
         body = await read_body(conn, read, int(dict(request.headers).get(b"content-length", b"0")))
-        self.seen.append(SeenRequest(request.method, request.target, dict(request.headers), body))
+        seen = SeenRequest(request.method, request.target, dict(request.headers), body)
+        self.seen.append(seen)
         self.received.set()
+        if self.reply is not None:
+            content_type, data = self.reply(seen)
+            await write(
+                conn.send(
+                    h11.Response(
+                        status_code=self.status,
+                        headers=[
+                            (b"connection", b"close"),
+                            (b"content-type", content_type),
+                            (b"content-length", str(len(data)).encode()),
+                        ],
+                    )
+                )
+                + conn.send(h11.Data(data=data))
+                + conn.send(h11.EndOfMessage())
+            )
+            if self.context is not None:
+                await tls.notify_close()
+            return
         if self.pause == "headers":
             # A request was received, but the provider is still working when its peer leaves.
             assert await read(1) == b""
@@ -261,7 +287,13 @@ class OriginLab:
 
 @asynccontextmanager
 async def _origin(
-    tmp: Path, host: str = HOST, *, tls: bool = True, san: str | None = None, pause: str = ""
+    tmp: Path,
+    host: str = HOST,
+    *,
+    tls: bool = True,
+    san: str | None = None,
+    pause: str = "",
+    reply: FixtureResponse | None = None,
 ) -> AsyncIterator[OriginLab]:
     await asyncio.to_thread(tmp.mkdir)
     root = _certificate(tmp / "ca", "Fixture CA")
@@ -271,7 +303,7 @@ async def _origin(
     if context is not None:
         context.load_cert_chain(tmp / "leaf.pem", tmp / "leaf.key")
         context.sni_callback = lambda _tls, name, _context: sni.append(name)
-    provider = Provider(context, pause)
+    provider = Provider(context, pause, reply)
     async with provider.server.listen(provider):
         origin = ForwardOrigin("https" if tls else "http", host, provider.server.port)
         yield OriginLab(origin, provider, tmp / "ca.pem", sni)
@@ -340,16 +372,36 @@ async def _proxy(
         path.write_text(yaml.safe_dump(config))
         # Inject DNS and the loopback address rule only within the test process.
         launch = """
+import asyncio
 import json
+import signal
 import sys
+from contextlib import asynccontextmanager
+from threading import Thread
 from privyx.cli.main import cli
 from privyx.app import _forward
 from privyx.proxy._forward._egress import Egress
 allowed = {tuple(target) for target in json.loads(sys.argv.pop(1))}
+listen = _forward.listening
+
 async def resolve(host, port):
     assert (host, port) in allowed
     return ("127.0.0.1",)
+
+@asynccontextmanager
+async def listen_until_stdin_closes(*args, **kwargs):
+    async with listen(*args, **kwargs) as port:
+        loop = asyncio.get_running_loop()
+
+        def request_shutdown():
+            sys.stdin.buffer.read(1)
+            loop.call_soon_threadsafe(signal.raise_signal, signal.SIGINT)
+
+        Thread(target=request_shutdown, daemon=True).start()
+        yield port
+
 _forward.Egress = lambda: Egress(resolve, lambda address: str(address) == "127.0.0.1")
+_forward.listening = listen_until_stdin_closes
 cli()
 """
         trap = _Server()
@@ -397,6 +449,7 @@ async def _cli_proxy(
         str(path),
         "proxy",
         "--forward",
+        stdin=asyncio.subprocess.PIPE,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
         env=environment,
@@ -413,10 +466,15 @@ async def _cli_proxy(
                 pytest.fail(err.decode())
         yield ProxyLab(url, int(url.rsplit(":", 1)[1]), ca, tmp / "audit.jsonl", [], [])
     finally:
-        if proc.returncode is None:
-            proc.terminate()
-        async with asyncio.timeout(10):
-            _, err = await proc.communicate()
+        # Closing stdin asks the child to run its shutdown handler on every OS.
+        try:
+            async with asyncio.timeout(10):
+                _, err = await proc.communicate()
+        except TimeoutError:
+            if proc.returncode is None:
+                proc.kill()
+            await proc.communicate()
+            raise
         assert proc.returncode == 0, err.decode()
     assert not (tmp / "must-not-write.keys").exists()
 
@@ -494,6 +552,90 @@ async def test_entry_point_preserves_original_url_and_auth(
         for output in (lab.audit, tmp_path / "debug.log"):
             text = output.read_text()
             assert EMAIL not in text and AUTH not in text and PASSWORD not in text
+
+
+@pytest.mark.parametrize("case", ["fallback", "wrong-ca", "missing-auth", "stopped"])
+async def test_gateway_destination_switch_uses_forward_listener(
+    tmp_path: Path, case: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async with (
+        _origin(tmp_path / "primary", "primary.test") as primary,
+        _origin(tmp_path / "backup", "backup.test") as backup,
+        AsyncExitStack() as listener,
+    ):
+        primary.provider.status = 503
+        primary.provider.failure = "fixture unavailable"
+        destinations = [(primary, AUTH, 503), (backup, ALT_AUTH, 200)]
+        lab = await listener.enter_async_context(
+            _proxy(
+                tmp_path,
+                [primary, backup],
+                cli=True,
+                protect=[_rule(primary, "openai"), _rule(backup, "openai")],
+            )
+        )
+        trust = ssl.create_default_context(cadata=primary.ca.read_text() + backup.ca.read_text())
+        if case != "wrong-ca":
+            trust.load_verify_locations(cafile=lab.ca)
+        proxy = lab.proxy_url
+        if case != "missing-auth":
+            proxy = proxy.replace("http://", f"http://privyx:{PASSWORD}@")
+        if case == "stopped":
+            await listener.aclose()
+
+        fixture_targets = {
+            (origin.origin.host, origin.origin.port) for origin, _, _ in destinations
+        }
+        resolve = socket.getaddrinfo
+
+        def resolve_fixture(host: str | bytes, port: int, *args: Any, **kwargs: Any) -> Any:
+            name = host.decode("ascii") if isinstance(host, bytes) else host
+            if (name, port) in fixture_targets:
+                host = LOOPBACK
+            return resolve(host, port, *args, **kwargs)
+
+        monkeypatch.setattr(socket, "getaddrinfo", resolve_fixture)
+        async with httpx.AsyncClient(verify=trust, trust_env=False, timeout=4) as direct:
+            for origin, key, expected_status in destinations:
+                response = await direct.post(
+                    origin.origin.url + PATH,
+                    headers={"Authorization": key},
+                    json=BODY,
+                )
+                assert response.status_code == expected_status
+                (request,) = origin.provider.seen
+                assert EMAIL.encode() in request.body
+                await _settled(origin)
+                origin.provider.seen.clear()
+
+        failures = {
+            "wrong-ca": (httpx.ConnectError, "CERTIFICATE_VERIFY_FAILED"),
+            "missing-auth": (httpx.ProxyError, "407"),
+            "stopped": (httpx.ConnectError, None),
+        }
+        async with httpx.AsyncClient(
+            proxy=proxy, verify=trust, trust_env=False, timeout=4
+        ) as client:
+            for origin, key, expected_status in destinations:
+                url = origin.origin.url + PATH
+                headers = {"Authorization": key}
+                if case in failures:
+                    error, message = failures[case]
+                    with pytest.raises(error, match=message):
+                        await client.post(url, json=BODY, headers=headers)
+                    continue
+
+                # HTTPX switches destinations explicitly after the primary returns 503.
+                response = await client.post(url, json=BODY, headers=headers)
+                assert response.status_code == expected_status
+                (request,) = origin.provider.seen
+                _assert_masked(request)
+                assert request.target == PATH.encode()
+                assert request.headers[b"authorization"] == key.encode()
+                if origin is backup:
+                    assert response.json()["choices"][0]["message"]["content"] == PROMPT
+        if case in failures:
+            assert primary.provider.seen == backup.provider.seen == []
 
 
 async def test_concurrent_accounts_and_five_routes(tmp_path: Path) -> None:

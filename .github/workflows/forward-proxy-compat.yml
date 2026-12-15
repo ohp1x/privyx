@@ -54,16 +54,10 @@ jobs:
         env:
           PYTHONUNBUFFERED: "1"
         run: |
-          selection='not curl'
-          if [[ "$RUNNER_OS" == Windows ]]; then
-            # The CLI test expects SIGTERM to exit gracefully. Exercise the same
-            # listener lifecycle in-process on Windows.
-            selection+=' and not test_entry_point_preserves_original_url_and_auth'
-          fi
           uv run --no-sync pytest -vv -rA --log-cli-level=WARNING \
             -o xfail_strict=true -o faulthandler_timeout=20 \
             --junitxml=forward-transport.xml \
-            tests/integration/test_forward_proxy.py -k "$selection"
+            tests/integration/test_forward_proxy.py -k 'not curl'
 
       - name: Require positive transport and CA evidence
         shell: bash
@@ -81,14 +75,16 @@ jobs:
               "forward-transport.xml": {
                   "test_concurrent_accounts_and_five_routes",
                   "test_bypass_keeps_origin_tls",
+                  "test_entry_point_preserves_original_url_and_auth[httpx]",
+                  "test_gateway_destination_switch_uses_forward_listener[fallback]",
+                  "test_gateway_destination_switch_uses_forward_listener[wrong-ca]",
+                  "test_gateway_destination_switch_uses_forward_listener[missing-auth]",
+                  "test_gateway_destination_switch_uses_forward_listener[stopped]",
                   "test_plain_http_protect_and_credential_refusal",
               },
           }
           if os.environ["RUNNER_OS"] == "macOS":
               required["forward-ca.xml"].add("test_macos_rejects_extended_acl_on_private_key")
-              required["forward-transport.xml"].add(
-                  "test_entry_point_preserves_original_url_and_auth[httpx]"
-              )
           if os.environ["RUNNER_OS"] == "Windows":
               required["forward-ca.xml"].update({
                   "test_concurrent_init_shares_one_root_across_processes",
