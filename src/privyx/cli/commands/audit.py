@@ -121,15 +121,21 @@ def stats(file: Path | None, since: int | None, as_json: bool) -> None:
 )
 def tail(file: Path | None, lines: int, follow: bool) -> None:
     """Print recent audit events one readable line each, then follow new ones."""
-    path, fh = _open_log(file)
+    path, fh = _open_log(file, follow=follow)
     with fh:
+        recent: deque[str] = deque(maxlen=max(lines, 0))
+        partial = ""
         # Reads the whole file to reach the last N lines; seek from the end
         # instead if logs grow to gigabytes.
-        for line in deque(fh, maxlen=max(lines, 0)):
+        for line in iter(fh.readline, ""):
+            if follow and not line.endswith("\n"):
+                partial = line
+                break
+            recent.append(line)
+        for line in recent:
             click.echo(_pretty(line))
         if not follow:
             return
-        partial = ""
         try:
             while True:
                 chunk = fh.readline()
@@ -137,6 +143,7 @@ def tail(file: Path | None, lines: int, follow: bool) -> None:
                     try:
                         if path.stat().st_size < fh.tell():  # truncated by copytruncate
                             fh.seek(0)
+                            partial = ""
                     except OSError:
                         pass  # moved away mid-rotation; keep reading the open file
                     time.sleep(0.5)
@@ -388,13 +395,16 @@ def _sse_text(text: str) -> str:
     return "".join(parts)
 
 
-def _open_log(file: Path | None) -> tuple[Path, TextIO]:
+def _open_log(file: Path | None, *, follow: bool) -> tuple[Path, TextIO]:
     from privyx.app import Privyx
     from privyx.core import PrivyxError
 
     try:
         path = Privyx().audit.path(file)
-        return path, path.open(encoding="utf-8", errors="replace")
+        # Universal newlines would report a trailing CR before a split CRLF is complete.
+        return path, path.open(
+            encoding="utf-8", errors="surrogateescape", newline="\n" if follow else None
+        )
     except FileNotFoundError as exc:
         raise _no_trail(file) from exc
     except (PrivyxError, OSError) as exc:
@@ -420,11 +430,14 @@ def _pretty(line: str) -> str:
     """One audit record as ``time  event  request  session  key=value …``."""
     from privyx.events import record_line
 
+    if not line.isascii():
+        # Rejoin UTF-8 bytes split across reads, then replace invalid bytes for display.
+        line = line.encode("utf-8", errors="surrogateescape").decode("utf-8", errors="replace")
     try:
         record = json.loads(line)
         text = record_line(record)
     except Exception:  # not a record we can read: show it as written
-        return line.rstrip("\n")
+        return line.removesuffix("\r\n").removesuffix("\n")
     return click.style(text, fg="red") if record["event"] == "proxy.error" else text
 
 

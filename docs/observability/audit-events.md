@@ -212,6 +212,10 @@ privyx audit tail [FILE] [-n 20]          # one readable line per event, then fo
 
 `FILE` defaults to the configured `features.audit.path`.
 
+In follow mode, `privyx audit tail` waits for the LF that ends each record,
+including with CRLF line endings. Bare CR separators stay in the pending line
+until an LF arrives. `--no-follow` also accepts bare CR as a line ending.
+
 The file is append-only JSON Lines: tail it, `jq` it, or load it into a log
 store. Each line carries its `schema_version`; a reader branches on it rather
 than guessing when it changes.

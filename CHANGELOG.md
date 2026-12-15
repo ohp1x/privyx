@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Fixed
 
 - **CLI:** `audit stats` excludes skipped audit records from all totals and the reported period
+- **CLI:** `audit tail` in follow mode waits for the final newline of a record already being written at startup
 
 ## [0.4.5] - 2026-12-15
 
