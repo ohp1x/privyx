@@ -56,7 +56,7 @@ class Audit:
         """
         from privyx.features import AuditStats
 
-        cutoff = time.time() - since if since else None
+        cutoff = time.time() - since if since is not None else None
         stats, skipped = AuditStats(), 0
         path = self.path(file)
         for record in self.records(path):
