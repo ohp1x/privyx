@@ -397,25 +397,55 @@ owns the Privyx engine, pipeline, and upstream HTTP client.
 uv run --extra providers python examples/async_openai.py --no-server
 ```
 
-A custom `httpx` transport in the example converts
-`POST /v1/chat/completions` into an `Exchange` for `Pipeline.handle()`.
-The pipeline sends requests to an in-memory mock through a second HTTP client.
-The transport rejects other routes and yields SSE bytes as they arrive. The
-integration tests hold the final event until the SDK receives restored text.
+Use `Privyx.chat_transport()` with an async SDK that accepts an HTTPX
+client. Install `privyx[providers]` for the OpenAI SDK, or use the SDK
+dependency already installed by your application.
 
-To use this pattern in an application, assemble the engine, provider, pipeline,
-upstream client, and SDK transport. The example covers Chat Completions with
-its mock and disables passthrough. Your application supplies the provider
-configuration and upstream client for its own deployment.
+For OpenAI, set `PRIVYX_OPENAI_API_KEY` in the application's environment and
+select its built-in provider in `privyx.yaml`.
 
-- Keep SDK streams in an `async with` block. Closing a response, including on
-  cancellation, closes the pipeline reply and its upstream response. The
-  pipeline ends the per-request session on batch completion or stream closure.
-- Close the SDK client after its streams finish. It owns the HTTP client that
-  carries requests to the custom transport.
-- Close the pipeline and engine when the application shuts down. The example
-  also closes the mock HTTP client it creates. If you supply a client, your
-  application owns it and can still use it after the pipeline closes.
+```yaml
+provider: openai
+```
+
+```python
+import httpx
+from openai import AsyncOpenAI
+from privyx import Privyx
+
+
+async def ask(prompt: str, model: str) -> str | None:
+    app = Privyx("privyx.yaml")
+    async with app.chat_transport() as transport:
+        async with AsyncOpenAI(
+            base_url="https://privyx.invalid/v1",
+            api_key="unused",
+            http_client=httpx.AsyncClient(transport=transport),
+        ) as client:
+            reply = await client.chat.completions.create(
+                model=model, messages=[{"role": "user", "content": prompt}]
+            )
+            return reply.choices[0].message.content
+```
+
+Select the built-in `openai` provider or a `generic` provider for an
+OpenAI-compatible service. For a custom upstream, set `provider.base_url` to
+the full HTTP(S) endpoint ending in `/chat/completions`. Set its credentials
+in the provider configuration. The SDK URL and key above are local placeholders.
+
+The transport accepts only `POST /v1/chat/completions` and uses a fresh
+masking session for each request, including concurrent requests. It uses
+the configured engine and provider in gateway mode. Server routes, middleware,
+and features such as the proxy audit log are outside this lifecycle.
+
+- Finish in-flight requests and consume or close every stream before closing
+  the SDK client. Use `async with stream` so a cancellation also closes the
+  upstream response and ends the masking session.
+- Close the SDK client inside the transport context. On exit, Privyx closes
+  the pipeline, its upstream HTTP client, the provider, and its engine context.
+- Pass `upstream_client=client` to lend Privyx an HTTPX client, as the runnable
+  mock example does. Keep that client open through the transport context and
+  close it yourself after its last use.
 
 ## Next steps
 

@@ -7,7 +7,7 @@ import asyncio
 import json
 import re
 import socket
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
 from contextlib import AsyncExitStack, asynccontextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -20,9 +20,6 @@ from openai import AsyncOpenAI
 from pydantic import BaseModel, Field
 
 from privyx import Privyx
-from privyx.core import Exchange
-from privyx.providers import GenericProvider
-from privyx.proxy import Pipeline
 
 EMAIL = "ana@example.com"
 CONTACT = {"email": EMAIL, "id": 1, "active": True}
@@ -43,51 +40,14 @@ class Contact(BaseModel):
 
 
 class ByteStream(httpx.AsyncByteStream):
-    """Adapt the reply iterator without buffering. HTTPX closes it with the response."""
-
-    def __init__(self, chunks: AsyncIterator[str | bytes]) -> None:
+    def __init__(self, chunks: AsyncGenerator[bytes]) -> None:
         self.chunks = chunks
 
-    async def __aiter__(self) -> AsyncIterator[bytes]:
-        async for chunk in self.chunks:
-            yield chunk.encode("utf-8") if isinstance(chunk, str) else chunk
+    def __aiter__(self) -> AsyncIterator[bytes]:
+        return self.chunks
 
     async def aclose(self) -> None:
-        if close := getattr(self.chunks, "aclose", None):
-            await close()
-
-
-class ChatTransport(httpx.AsyncBaseTransport):
-    """Send the example's only SDK route through Privyx in memory."""
-
-    def __init__(self, pipeline: Pipeline) -> None:
-        self.pipeline = pipeline
-
-    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
-        if request.url.raw_path.partition(b"?")[0] != CHAT_PATH.encode():
-            return httpx.Response(404, json={"error": {"message": "Unsupported path"}})
-        if request.method != "POST":
-            return httpx.Response(
-                405, headers={"allow": "POST"}, json={"error": {"message": "Use POST"}}
-            )
-
-        reply = await self.pipeline.handle(
-            Exchange(
-                method=request.method,
-                path=CHAT_PATH,
-                headers=request.headers,
-                body=await request.aread(),
-                query=request.url.params.multi_items(),
-            )
-        )
-        headers = httpx.Headers(reply.headers)
-        if reply.media_type:
-            headers.setdefault("content-type", reply.media_type)
-        if reply.stream is not None:
-            return httpx.Response(
-                reply.status_code, headers=headers, stream=ByteStream(reply.stream)
-            )
-        return httpx.Response(reply.status_code, headers=headers, content=reply.body)
+        await self.chunks.aclose()
 
 
 async def mock_upstream(request: httpx.Request) -> httpx.Response:
@@ -110,15 +70,15 @@ async def mock_upstream(request: httpx.Request) -> httpx.Response:
             },
         )
 
-    async def events() -> AsyncIterator[str]:
+    async def events() -> AsyncGenerator[bytes]:
         split = len(token) // 2
         for content in (PREFIX, token[:split], token[split:], None):
             choice = {"index": 0, "delta": {"content": content}, "finish_reason": None}
             if content is None:
                 choice = {"index": 0, "delta": {}, "finish_reason": "stop"}
             chunk = {**envelope, "object": "chat.completion.chunk", "choices": [choice]}
-            yield f"data: {json.dumps(chunk)}\n\n"
-        yield "data: [DONE]\n\n"
+            yield f"data: {json.dumps(chunk)}\n\n".encode()
+        yield b"data: [DONE]\n\n"
 
     return httpx.Response(
         200, headers={"content-type": "text/event-stream"}, stream=ByteStream(events())
@@ -217,28 +177,20 @@ async def sdk_client_in_memory(
     *,
     upstream_client: httpx.AsyncClient | None = None,
 ) -> AsyncIterator[AsyncOpenAI]:
-    """Open the engine and wire up separate SDK and mock upstream clients."""
+    """Give the SDK a Privyx transport and lend Privyx a mock client."""
     with TemporaryDirectory() as directory:
         px = example_app(directory, MOCK_ORIGIN)
         async with AsyncExitStack() as stack:
-            engine = await stack.enter_async_context(px.engine())
             if upstream_client is None:
                 upstream_client = await stack.enter_async_context(
                     httpx.AsyncClient(transport=httpx.MockTransport(upstream), trust_env=False)
                 )
-            provider = GenericProvider(base_url=MOCK_ORIGIN + MOCK_PATH, api_key=MOCK_KEY)
-            stack.push_async_callback(provider.close)
-            pipeline = Pipeline(
-                engine,
-                provider,
-                gateway=True,
-                routes={CHAT_PATH: "openai"},
-                passthrough_unknown=False,
-                session_strategy="ephemeral",
-                client=upstream_client,
+            transport = await stack.enter_async_context(
+                px.chat_transport(upstream_client=upstream_client)
             )
-            stack.push_async_callback(pipeline.close)
-            sdk_http = httpx.AsyncClient(transport=ChatTransport(pipeline), trust_env=False)
+            sdk_http = await stack.enter_async_context(
+                httpx.AsyncClient(transport=transport, trust_env=False)
+            )
             async with AsyncOpenAI(
                 base_url="http://privyx.invalid/v1",
                 api_key=MOCK_KEY,

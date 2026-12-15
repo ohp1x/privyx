@@ -75,7 +75,7 @@ from privyx.proxy._mask import (
 )
 from privyx.proxy._routing import matched_route
 from privyx.proxy._session import resolve_session_id
-from privyx.proxy._streaming import AuditedStream
+from privyx.proxy._streaming import AuditedStream, ShieldedCloseStream
 from privyx.proxy._tap import Tap
 from privyx.proxy._upstream import (
     header,
@@ -217,6 +217,8 @@ class Pipeline:
             / ``Cookie``.
         client: Optional httpx client (owned by the caller when supplied); used by
             tests to inject a mock transport.
+        shield_upstream_close: Wait for HTTPX upstream stream cleanup before
+            propagating cancellation, for the in-process Chat Completions transport.
         timeout, connect_timeout, max_connections: For the client built when
             ``client`` is not given; see
             :func:`~privyx.proxy._upstream.upstream_client`.
@@ -265,12 +267,14 @@ class Pipeline:
         dialects: Mapping[str, Dialect] | None = None,
         events: EventBus | None = None,
         forward: bool = False,
+        shield_upstream_close: bool = False,
     ) -> None:
         from privyx.dialects import builtins
 
         if gateway and provider is None:
             raise ValueError("the gateway needs a provider")
         self._forward = forward
+        self._shield_upstream_close = shield_upstream_close
         self._engine = engine
         self._provider = provider
         self._gateway = gateway
@@ -795,6 +799,9 @@ class Pipeline:
             status, error_headers, error = upstream_failure(exc, traceback=not self._forward)
             return _error(status, error, error_headers)
         tracing.end(upstream_span)
+        # HTTPX also closes the response itself when it reaches the end of the body.
+        if self._shield_upstream_close and isinstance(response.stream, httpx.AsyncByteStream):
+            response.stream = ShieldedCloseStream(response.stream)
         return response
 
     # -- replies -------------------------------------------------------------

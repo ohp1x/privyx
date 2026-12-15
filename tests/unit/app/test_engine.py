@@ -5,15 +5,19 @@ from __future__ import annotations
 import asyncio
 import os
 import threading
+from contextvars import ContextVar, Token
 from pathlib import Path
 from typing import Any
 
 import aiosqlite
+import anyio
 import pytest
 import yaml
 
 import privyx.app._build as build
 from privyx import Privyx
+from privyx.policies import DefaultPolicy
+from privyx.vaults import MemoryVault
 from privyx.vaults._sqlite import SQLiteVault
 
 REDIS = os.environ.get("PRIVYX_TEST_REDIS_URL", "")
@@ -130,6 +134,64 @@ async def test_a_failed_build_leaves_nothing_behind(
     async with app.engine() as engine:
         await engine.transform("write to ana@example.com")
     assert app._engine_users == 0
+
+
+async def test_cancelled_build_unwinds_vault_task_group(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app = _app(tmp_path, {"type": "memory"})
+    group = anyio.create_task_group()
+    closed = False
+
+    async def open_vault(vault: MemoryVault, services: object) -> None:
+        await group.__aenter__()
+
+    async def close_vault(vault: MemoryVault) -> None:
+        nonlocal closed
+        await group.__aexit__(None, None, None)
+        closed = True
+
+    async def cancel_policy(policy: DefaultPolicy, services: object) -> None:
+        scope.cancel()
+        await anyio.lowlevel.checkpoint()
+
+    monkeypatch.setattr(MemoryVault, "open", open_vault)
+    monkeypatch.setattr(MemoryVault, "close", close_vault)
+    monkeypatch.setattr(DefaultPolicy, "open", cancel_policy)
+    with anyio.CancelScope() as scope:
+        await build.build_engine(app.settings, app)
+    assert scope.cancelled_caught and closed
+
+
+async def test_failed_component_setup_restores_task_context(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app = _app(tmp_path, {"type": "memory"})
+    active = ContextVar("vault_open", default=False)
+    token: Token[bool] | None = None
+    setup_error = RuntimeError("policy setup failed")
+
+    async def open_vault(vault: MemoryVault, services: object) -> None:
+        nonlocal token
+        token = active.set(True)
+
+    async def close_vault(vault: MemoryVault) -> None:
+        assert token is not None
+        active.reset(token)
+
+    async def fail_policy(policy: DefaultPolicy, services: object) -> None:
+        assert active.get()
+        raise setup_error
+
+    monkeypatch.setattr(MemoryVault, "open", open_vault)
+    monkeypatch.setattr(MemoryVault, "close", close_vault)
+    monkeypatch.setattr(DefaultPolicy, "open", fail_policy)
+
+    async with asyncio.timeout(10):
+        with pytest.raises(RuntimeError) as raised:
+            await build.build_engine(app.settings, app)
+    assert raised.value is setup_error
+    assert not active.get()
 
 
 async def test_a_task_cancelled_while_building_leaves_nothing_behind(
