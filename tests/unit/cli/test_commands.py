@@ -15,6 +15,7 @@ import time
 from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import click
@@ -22,7 +23,9 @@ import pytest
 from click.testing import CliRunner
 
 from privyx.app import Privyx
+from privyx.cli.commands import audit as audit_commands
 from privyx.cli.main import cli
+from privyx.events import record_line
 from privyx.secrets import KeychainResolver, OnePasswordResolver
 from privyx.testing import audit_to
 
@@ -1082,6 +1085,79 @@ def test_audit_tail_prints_the_last_events_readably(runner: CliRunner, tmp_path:
     assert "proxy.response" in lines[0] and "req_1" in lines[0] and "duration_ms=1500.0" in lines[0]
     assert "phase=upstream error_type=ConnectError" in lines[1]
     assert lines[2] == "not json"
+
+
+@pytest.mark.parametrize("lines", [0, 1])
+@pytest.mark.parametrize("split_at", ["event", "utf8", "newline", "crlf"])
+def test_audit_tail_waits_for_the_startup_record_newline(
+    runner: CliRunner,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    lines: int,
+    split_at: str,
+) -> None:
+    log = tmp_path / "audit.log"
+    request = {"ts": 1, "event": "proxy.request"}
+    response = {"ts": 2, "event": "proxy.response", "model": "café"}
+    ending = b"\r\n" if split_at == "crlf" else b"\n"
+    serialized = json.dumps(response, ensure_ascii=False).encode() + ending
+    split = {
+        "event": serialized.index(b"response"),
+        "utf8": serialized.index(b"\xc3") + 1,
+        "newline": len(serialized) - 1,
+        "crlf": len(serialized) - 1,
+    }[split_at]
+    log.write_bytes(json.dumps(request).encode() + ending + serialized[:split])
+    args = ["audit", "tail", str(log), "-n", str(lines)]
+
+    snapshot = runner.invoke(cli, [*args, "--no-follow"])
+    eof = (
+        record_line(response)
+        if split_at in {"newline", "crlf"}
+        else serialized[:split].decode(errors="replace")
+    )
+    assert snapshot.exit_code == 0, snapshot.output
+    assert snapshot.stdout.splitlines() == ([eof] if lines else [])
+
+    writes = [serialized[split:-1], b"\n"] if split < len(serialized) - 1 else [b"\n"]
+    chunks = iter(writes)
+
+    def poll(_: float) -> None:
+        chunk = next(chunks, None)
+        if chunk is None:
+            raise KeyboardInterrupt
+        click.echo("poll")
+        with log.open("ab") as fh:
+            fh.write(chunk)
+
+    monkeypatch.setattr(audit_commands, "time", SimpleNamespace(sleep=poll))
+    followed = runner.invoke(cli, args)
+    assert followed.exit_code == 0, followed.output
+    recent = [record_line(request)] if lines else []
+    assert followed.stdout.splitlines() == recent + ["poll"] * len(writes) + [record_line(response)]
+
+
+def test_audit_tail_discards_startup_fragment_when_log_is_truncated(
+    runner: CliRunner,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    log = tmp_path / "audit.log"
+    log.write_text('{"ts": 1, "event": "proxy.request", "request_id": "req_1', encoding="utf-8")
+    response = {"ts": 2, "event": "proxy.response"}
+    polls = iter(["truncate", "rewind"])
+
+    def poll(_: float) -> None:
+        match next(polls, None):
+            case "truncate":
+                log.write_text(json.dumps(response) + "\n", encoding="utf-8")
+            case None:
+                raise KeyboardInterrupt
+
+    monkeypatch.setattr(audit_commands, "time", SimpleNamespace(sleep=poll))
+    result = runner.invoke(cli, ["audit", "tail", str(log), "-n", "0"])
+    assert result.exit_code == 0, result.output
+    assert result.stdout.splitlines() == [record_line(response)]
 
 
 def test_session_prune_rejects_a_bare_number(runner: CliRunner, sqlite_config: Path) -> None:
