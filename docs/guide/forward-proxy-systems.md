@@ -100,14 +100,105 @@ proxy credential stayed on CONNECT, and the client received restored text.
 | Codex CLI 0.177.4, custom API-key provider, text profile | **Verified** for `POST /v1/responses` over HTTPS with an authenticated `HTTPS_PROXY`, a per-process `CODEX_CA_CERTIFICATE`, and a restored Responses SSE reply. Configure `wire_api = "responses"` and `supports_websockets = false` for this profile. The test disabled agent tools, image viewing, web search, plugins, apps, and API-key model discovery. A wrong CA, missing proxy authentication, and a stopped listener each produced zero origin requests. |
 | Codex CLI 0.177.4, default tools in the same API-key setup | **Verified** for one text turn over `POST /v1/responses` with WebSocket disabled. The origin received one masked request with three tool namespace declarations, including nested schemas with `image_url` properties. The CLI received restored Responses SSE. Tool execution, live model discovery, account login, and access to external startup services remain unverified. |
 | Claude Code 2.1.346, native CLI, custom API-key base URL | **Verified** for a tools-disabled text turn over `POST /v1/messages?beta=true` with the original API key, Basic proxy authentication, `NODE_EXTRA_CA_CERTS`, and a restored Messages SSE reply. The test disabled nonessential startup traffic. Wrong CA, missing proxy authentication, and a stopped listener each produced zero origin requests. Both compression settings sent identity-encoded JSON on the tested prompt. Compressed bodies remain outside Protect support. [Claude Code network configuration](https://code.claude.com/docs/en/network-config) |
-| Gemini CLI | **Not tested** with the forward listener. Verify native Gemini requests in API-key mode, including streaming and credential handling. Google sign-in, Gemini Code Assist, and Vertex AI need separate checks. [Gemini CLI authentication](https://geminicli.com/docs/get-started/authentication/) |
-| OpenCode | **Not tested** with the forward listener. Verify the proxy and CA in the process that sends model requests, including a separately started service. Check provider-specific transports and model fallback. [OpenCode network configuration](https://opencode.ai/docs/network/) |
-| Aider | **Not tested** with the forward listener. Verify proxy authentication, CA trust, and streaming separately for the OpenAI-compatible and Anthropic connectors. Check each configured model used in an edit session. [Aider provider configuration](https://aider.chat/docs/llms.html) |
-| LiteLLM | **Not tested** with the forward listener. Verify outbound proxy and trust settings for each gateway connector. Check per-provider overrides, `NO_PROXY`, and whether fallback models still use the listener during an outage. [LiteLLM SSL and HTTP proxy settings](https://docs.litellm.ai/docs/guides/security_settings) |
 
 These results cover the listed request and startup paths in isolated CLI
 profiles. Account sign-in, OAuth, WebSocket transport, other gateway
 connectors, and OS proxy behavior need separate verification.
+
+#### Reproduce the agent and gateway profiles
+
+The following profiles used Privyx 0.4.4 on Ubuntu 26.04.1 LTS x86-64, with
+Node.js 24.24.0 for Gemini CLI and Python 3.12.16 for Aider and LiteLLM.
+
+From a Privyx checkout with uv, run the isolated listener fixture:
+
+```sh
+uv run --locked --extra dev --extra forward pytest -q \
+  tests/integration/test_forward_proxy.py -k gateway_destination_switch
+```
+
+HTTPX explicitly switches destinations after the primary returns 503 in
+that test. To exercise the actual clients and automatic LiteLLM fallback,
+run the checkout lab on Linux with Node.js 24, npm, uv, and access to
+`sudo unshare`, `ip`, and `runuser`. Install the pinned clients before
+entering the isolated network:
+
+```sh
+lab=$(mktemp -d)
+UV_PROJECT_ENVIRONMENT="$lab/privyx" uv sync --locked --extra dev --extra forward
+npm install --prefix "$lab/node" @google/gemini-cli@0.73.0 opencode-ai@1.19.6
+uv venv --python 3.12 "$lab/aider"
+uv pip install --python "$lab/aider/bin/python" aider-chat==0.86.2
+uv venv --python 3.12 "$lab/litellm"
+uv pip install --python "$lab/litellm/bin/python" 'litellm[proxy]==1.113.4'
+```
+
+Run all 20 client and control cases from the same shell:
+
+```sh
+mkdir -p "$lab/home"
+printf '127.0.0.1 localhost primary.test backup.test\n' > "$lab/hosts"
+sudo unshare --mount --net sh -eu -c '
+  ip link set lo up
+  mount --bind "$1/hosts" /etc/hosts
+  exec runuser -u "$2" -- env -i PATH="$3" HOME="$1/home" TMPDIR="$1" \
+    "$1/privyx/bin/python" -m pytest -q -s tests/integration/forward_client_lab.py
+' sh "$lab" "$(id -un)" "$lab/node/node_modules/.bin:$lab/litellm/bin:$lab/aider/bin:$PATH"
+```
+
+The lab runs the clients as the invoking user in a loopback-only network
+namespace with its own hostname mapping. The production egress guard denies
+loopback destinations. The CLI test subprocess injects a resolver and
+address rule scoped to the fixture hosts and ports. The lab uses fresh
+profiles, fake credentials, and process-scoped CA bundles. Before each
+control it proves direct reachability at the same origin URLs and clears
+the counters. The wrong-CA bundle trusts the origin roots and omits the
+Privyx CA. [Forward client lab](https://github.com/ohp1x/privyx/blob/main/tests/integration/forward_client_lab.py)
+
+In the process that sends provider traffic, use an authenticated HTTP proxy
+URL such as `http://privyx:fixture-password@127.0.0.1:8787` for
+`HTTPS_PROXY` and `HTTP_PROXY`. Keep their lowercase counterparts
+consistent and omit the provider origins from `NO_PROXY`. Scope the PEM
+containing the public Privyx CA to that process. The results below use
+synthetic text and provider keys. Every successful profile sent masked
+content and the original provider credential, kept proxy authentication on
+the listener hop, and received restored text.
+
+| Profile | Sender settings and observed route |
+| --- | --- |
+| Gemini CLI 0.73.0, native API key | Use `GEMINI_API_KEY`, `GOOGLE_GEMINI_BASE_URL` pointing to the fixture origin, and `NODE_EXTRA_CA_CERTS`. Select `gemini-api-key` authentication in a trusted test directory and run `gemini -m gemini-2.5-flash -p "Repeat exactly alice@example.test"`. Protect dialect `gemini` handled one `POST /v1beta/models/gemini-2.5-flash:streamGenerateContent?alt=sse` with the original `x-goog-api-key` and restored the SSE reply. Google sign-in, Code Assist and Vertex AI require separate profiles. [Gemini CLI configuration](https://geminicli.com/docs/reference/configuration/) |
+| OpenCode 1.19.6, standalone server | Set the proxy and `NODE_EXTRA_CA_CERTS` on `opencode serve`. Configure an `@ai-sdk/openai-compatible` provider with `options.baseURL` ending in `/v1`, an `options.apiKey`, and a model entry. Create a session with `POST /session` and send one text turn to `POST /session/{id}/message`. The server made two streaming `POST /v1/chat/completions` requests with the original bearer key through the `openai` dialect. The session reply contained restored text. Setting the proxy only on a UI or CLI attached to an existing server leaves that server's outbound settings unchanged. Other connectors and fallback need separate checks. [OpenCode network configuration](https://opencode.ai/docs/network/) |
+| Aider 0.86.2 with LiteLLM 1.81.10, OpenAI | Use `OPENAI_API_KEY`, `OPENAI_API_BASE` ending in `/v1`, and `SSL_CERT_FILE`. Run a one-shot `--chat-mode ask --no-stream` turn using `--model gpt-4o`. One JSON `POST /v1/chat/completions` arrived with its bearer key through the `openai` dialect. |
+| Aider 0.86.2 with LiteLLM 1.81.10, Anthropic | Use `ANTHROPIC_API_KEY`, `ANTHROPIC_API_BASE` set to the fixture origin without `/v1`, and `SSL_CERT_FILE`. Run the same one-shot profile with `--model claude-3-5-sonnet-20241022`. One JSON `POST /v1/messages` arrived with its `x-api-key` through the `anthropic` dialect. Both Aider profiles also set `REQUESTS_CA_BUNDLE` to the same PEM and disabled update checks, analytics, and Git. Streaming, edits, and separate editor or weak models need their own checks. [Aider provider configuration](https://aider.chat/docs/llms.html) |
+| LiteLLM Proxy 1.113.4, OpenAI Chat Completions | Set the authenticated proxy environment on the gateway. Set `SSL_CERT_FILE` and `litellm_settings.ssl_verify` to the process PEM path. Configure two `model_list` entries using `openai/gpt-4o`, with a separate `api_base` ending in `/v1` and a separate `api_key` for each. Protect both origins with the `openai` dialect. The gateway sent one masked `POST /v1/chat/completions` to the primary, received 503, and sent one masked POST to the backup with its own bearer credential. The gateway returned HTTP 200 with restored backup text. Other connectors, custom transports, and per-provider proxy overrides require separate checks. [LiteLLM SSL and HTTP proxy settings](https://docs.litellm.ai/docs/guides/security_settings) |
+
+For the LiteLLM check, name the model groups `primary` and `backup`, set
+`router_settings.fallbacks` to `[{primary: [backup]}]`, and use
+`router_settings.num_retries: 0` and `max_retries: 0` in each model's
+`litellm_params`. Give the local gateway its own `LITELLM_MASTER_KEY` and
+use that key to send a non-streaming `POST /v1/chat/completions` for
+`model: primary` to the gateway. The isolated profile used
+`LITELLM_LOCAL_MODEL_COST_MAP=True` for offline startup.
+
+The OpenCode fixture enabled only the configured provider, set
+`OPENCODE_DISABLE_MODELS_FETCH=true`, and disabled automatic updates.
+The Gemini CLI profile disabled telemetry, usage statistics, and automatic
+updates in its test settings.
+
+For each profile, repeat the same request with a client bundle
+that trusts only the fixture origins, with the Basic credential removed
+from the proxy URL, and with the listener stopped. Each control produced
+zero application requests at every origin. LiteLLM returned HTTP 500 and
+reported errors for both model groups in all three controls. Gemini CLI
+and Aider reported provider failures, with retries observed for up to
+30 seconds. OpenCode's session API returned HTTP 200 with a provider error
+in the assistant message for the CA and authentication controls. With the
+listener stopped, the server logged repeated stream errors during the
+25-second observation window.
+
+Proxy exceptions that match a protected destination are outside these
+profiles because the client can connect directly. HTTPS Protect also
+cannot support certificate pinning or origin-facing mutual TLS.
 
 ## Select destinations with PAC
 
