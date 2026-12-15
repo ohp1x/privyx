@@ -134,6 +134,24 @@ class ProxyBlocked(AuditEvent):
     name: ClassVar[str] = "proxy.blocked"
 
 
+class ForwardProtect(AuditEvent):
+    """The forward listener handed an application request to the masking pipeline."""
+
+    name: ClassVar[str] = "forward.protect"
+
+
+class ForwardBypass(AuditEvent):
+    """The forward listener opened an opaque CONNECT tunnel."""
+
+    name: ClassVar[str] = "forward.bypass"
+
+
+class ForwardBlock(AuditEvent):
+    """The forward listener refused an attempt before dispatch or tunneling."""
+
+    name: ClassVar[str] = "forward.block"
+
+
 class RunUnproxied(AuditEvent):
     """A ``privyx run`` sent no request upstream on a masking route."""
 

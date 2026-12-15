@@ -24,6 +24,8 @@ import httpcore
 from privyx.config import ForwardOrigin, absolute_target, origin_target
 from privyx.config.schema import ForwardConfig
 from privyx.core import Exchange
+from privyx.events import AuditEvent, ForwardBlock, ForwardBypass, ForwardProtect
+from privyx.observability.audit import AuditLogger
 from privyx.proxy import Pipeline, Reply
 from privyx.proxy._forward._egress import Egress, bind
 from privyx.proxy._forward._io import (
@@ -63,6 +65,25 @@ class Certificates(Protocol):
 class Protect:
     routes: dict[str, str]
     pipeline: Pipeline
+
+
+@dataclass(slots=True)
+class _Decision:
+    """One outcome for the single request or tunnel a client connection serves."""
+
+    audit: AuditLogger
+    recorded: bool = False
+
+    def record(self, event: type[AuditEvent]) -> None:
+        if not self.recorded:
+            self.recorded = True
+            self.audit.emit(event)
+
+    async def refuse(self, conn: h11.Connection, write: Write, status: int) -> None:
+        # Once CONNECT has succeeded, the outer connection cannot refuse an HTTP request.
+        if conn.our_state in (h11.IDLE, h11.SEND_RESPONSE):
+            self.record(ForwardBlock)
+        await _refuse(conn, write, status)
 
 
 @dataclass(slots=True)
@@ -169,12 +190,15 @@ class Listener:
         bypass: frozenset[ForwardOrigin],
         egress: Egress,
         ca: tuple[Certificates, str] | None,
+        *,
+        audit: AuditLogger | None = None,
     ) -> None:
         self.config = config
         self.protected = protected
         self.bypass = bypass
         self.egress = egress
         self.ca = ca
+        self._audit = audit if audit is not None else AuditLogger()
         self._credential = f"{config.auth.username}:{config.auth.password}".encode("ascii")
 
     @asynccontextmanager
@@ -282,11 +306,13 @@ class Listener:
                 await writer.drain()
 
         conn = h11.Connection(h11.SERVER)
+        decision = _Decision(self._audit)
         try:
             async with asyncio.timeout(self.config.idle_timeout):
                 request = await read_head(conn, read, self.config.max_header_bytes)
             headers, connection = _headers(request)
             if not self._authorized(headers, connection):
+                decision.record(ForwardBlock)
                 await write_reply(
                     conn, write, Reply(407, {"proxy-authenticate": 'Basic realm="Privyx"'})
                 )
@@ -303,7 +329,7 @@ class Listener:
                 if origin not in self.protected and origin not in self.bypass:
                     raise Refused(403)
                 await read_body(conn, read, 0)
-                await self._tunnel(origin, conn, reader, writer, write)
+                await self._tunnel(origin, conn, reader, writer, write, decision)
             else:
                 origin, path, query = absolute_target(target)
                 if origin.scheme != "http" or origin not in self.protected:
@@ -312,12 +338,21 @@ class Listener:
                     raise Refused(421)
                 path, _ = origin_target(path)
                 await self._protect(
-                    origin, path, query, conn, request, headers, connection, reader.read, write
+                    origin,
+                    path,
+                    query,
+                    conn,
+                    request,
+                    headers,
+                    connection,
+                    reader.read,
+                    write,
+                    decision,
                 )
         except Refused as exc:
-            await _refuse(conn, write, exc.status)
+            await decision.refuse(conn, write, exc.status)
         except (ValueError, UnicodeError, h11.RemoteProtocolError):
-            await _refuse(conn, write, 400)
+            await decision.refuse(conn, write, 400)
         except (EOFError, OSError, TimeoutError, httpcore.NetworkError):
             pass
         except Exception as exc:
@@ -337,6 +372,7 @@ class Listener:
         reader: asyncio.StreamReader,
         writer: asyncio.StreamWriter,
         write: Write,
+        decision: _Decision,
     ) -> None:
         try:
             address = await self.egress.pin(origin, self.config.connect_timeout)
@@ -354,6 +390,7 @@ class Listener:
                             ),
                         )
                     )
+                    decision.record(ForwardBypass)
                     await self._relay(outer, reader, write, upstream)
                 finally:
                     await upstream.aclose()
@@ -399,12 +436,13 @@ class Listener:
                 connection,
                 tls.read,
                 tls_write,
+                decision,
                 address,
             )
         except Refused as exc:
-            await _refuse(conn, tls_write, exc.status)
+            await decision.refuse(conn, tls_write, exc.status)
         except (ValueError, UnicodeError, h11.RemoteProtocolError):
-            await _refuse(conn, tls_write, 400)
+            await decision.refuse(conn, tls_write, 400)
         with suppress(OSError, TimeoutError):
             async with asyncio.timeout(1):
                 await tls.notify_close()
@@ -420,6 +458,7 @@ class Listener:
         connection: frozenset[str],
         read: Read,
         write: Write,
+        decision: _Decision,
         address: _Address | None = None,
     ) -> None:
         entry = self.protected[origin]
@@ -450,9 +489,10 @@ class Listener:
                     else await self.egress.pin(origin, self.config.connect_timeout)
                 )
             except (TimeoutError, httpcore.NetworkError):
-                await _refuse(conn, write, 502)
+                await decision.refuse(conn, write, 502)
                 return
             with bind(origin, chosen):
+                decision.record(ForwardProtect)
                 try:
                     reply = await entry.pipeline.handle(exchange)
                 except Exception as exc:

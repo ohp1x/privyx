@@ -40,7 +40,7 @@ def audit() -> None:
 )
 @json_option
 def stats(file: Path | None, since: int | None, as_json: bool) -> None:
-    """Summarize requests, errors, sessions, and masked entity types."""
+    """Summarize requests, forward decisions, errors, sessions, and masked entities."""
     from privyx.app import Privyx
     from privyx.core import PrivyxError
     from privyx.events import breakdown
@@ -54,6 +54,7 @@ def stats(file: Path | None, since: int | None, as_json: bool) -> None:
     path, totals, skipped = found.path, found.stats, found.skipped
 
     events = totals.events
+    forward = totals.forward
     if as_json:
         summary = {
             "path": str(path),
@@ -66,6 +67,7 @@ def stats(file: Path | None, since: int | None, as_json: bool) -> None:
             "tokens": dict(totals.tokens),
             "detector": dict(totals.detector),
             "response_ms": totals.response_ms,
+            "forward": forward,
             "skipped": skipped,
         }
         click.echo(json.dumps(summary, indent=2))
@@ -84,6 +86,11 @@ def stats(file: Path | None, since: int | None, as_json: bool) -> None:
         click.echo(f"Errors:     {events['proxy.error']}{breakdown(totals.errors)}")
         click.echo(f"Passthrough: {events['proxy.passthrough']} (body unmasked)")
         click.echo(f"Blocked:    {events['proxy.blocked']} (unknown route)")
+        if any(forward.values()):
+            click.echo(
+                f"Forward:    Protect {forward['protect']}, Bypass {forward['bypass']}, "
+                f"Block {forward['block']}"
+            )
         click.echo(
             f"Sessions:   {events['session.created']} created, {events['session.deleted']} deleted"
         )

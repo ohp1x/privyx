@@ -1032,6 +1032,7 @@ def test_audit_stats_counts_unknown_route_decisions(runner: CliRunner, tmp_path:
     assert result.exit_code == 0
     assert "Passthrough: 1 (body unmasked)" in result.output
     assert "Blocked:    1 (unknown route)" in result.output
+    assert "Forward:" not in result.output
 
 
 def test_audit_tail_prints_the_last_events_readably(runner: CliRunner, tmp_path: Path) -> None:

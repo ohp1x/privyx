@@ -899,6 +899,7 @@ def test_session_list_and_audit_stats_write_json(runner: CliRunner, tmp_path: Pa
 
     assert sessions == {"vault": "memory", "sessions": []}
     assert stats["events"] == {"proxy.request": 1}
+    assert stats["forward"] == {"protect": 0, "bypass": 0, "block": 0}
 
 
 def test_a_hook_of_an_earlier_version_is_replaced(runner: CliRunner, tmp_path: Path) -> None:

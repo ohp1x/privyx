@@ -21,17 +21,20 @@ import h11
 import httpx
 import pytest
 import yaml
+from click.testing import CliRunner
 
 from privyx.app import Privyx
 from privyx.app._forward import listening
+from privyx.cli.main import cli
 from privyx.config import ForwardOrigin
 from privyx.config.schema import ForwardConfig
 from privyx.core import ConfigError, DetectorError
 from privyx.detectors import RegexDetector
 from privyx.events import RequestEnded
+from privyx.proxy import Reply
 from privyx.proxy._forward import _server as forward_server
 from privyx.proxy._forward._egress import Egress
-from privyx.proxy._forward._io import TLSChannel, read_body, read_head
+from privyx.proxy._forward._io import TLSChannel, Write, read_body, read_head
 
 pytest.importorskip("cryptography")
 from cryptography import x509  # noqa: E402
@@ -848,9 +851,19 @@ async def test_refused_requests_reach_no_provider(
             if case in {"destination", "auth"}:
                 assert lab.resolutions == []
         assert EMAIL not in caplog.text and AUTH not in caplog.text
-        if lab.audit.exists():
-            audit = lab.audit.read_text()
-            assert EMAIL not in audit and AUTH not in audit and PASSWORD not in audit
+        audit = lab.audit.read_text(encoding="utf-8")
+        assert EMAIL not in audit and AUTH not in audit and PASSWORD not in audit
+        decisions = [
+            record["event"]
+            for line in audit.splitlines()
+            if (record := json.loads(line))["event"].startswith("forward.")
+        ]
+        if case in {"destination", "auth", "dns", "host", "route", "upgrade"}:
+            assert decisions == ["forward.block"]
+        elif case == "client-ca":
+            assert decisions == []
+        else:
+            assert decisions == ["forward.protect"]
 
 
 async def test_bypass_keeps_origin_tls(tmp_path: Path) -> None:
@@ -892,6 +905,12 @@ async def test_plain_http_protect_and_credential_refusal(tmp_path: Path) -> None
         _assert_masked(request)
         assert request.target == PATH.encode()
         assert b"authorization" not in request.headers and b"x-drop" not in request.headers
+        decisions = [
+            record["event"]
+            for line in lab.audit.read_text(encoding="utf-8").splitlines()
+            if (record := json.loads(line))["event"].startswith("forward.")
+        ]
+        assert decisions == ["forward.block", "forward.protect"]
 
 
 @asynccontextmanager
@@ -921,6 +940,103 @@ def _post(origin: ForwardOrigin, *, stream: bool = False) -> bytes:
         f"Authorization: {AUTH}\r\nContent-Type: application/json\r\n"
         f"Content-Length: {len(data)}\r\n\r\n"
     ).encode() + data
+
+
+async def test_forward_audit_stats_count_requests_tunnels_and_refusals(tmp_path: Path) -> None:
+    async with (
+        _origin(tmp_path / "protected") as protected,
+        _origin(tmp_path / "bypass") as bypass,
+        _proxy(
+            tmp_path,
+            [protected, bypass],
+            protect=[_rule(protected, "openai")],
+            bypass=[bypass.origin.url],
+        ) as lab,
+        lab.client() as client,
+        lab.client(trust=bypass.ca) as opaque,
+    ):
+        async with _socket(lab) as (reader, writer):
+            writer.write(_connect(protected.origin))
+            await writer.drain()
+            assert (await reader.readuntil(b"\r\n\r\n")).startswith(b"HTTP/1.1 200 ")
+
+        url = protected.origin.url + PATH
+        headers = {"Authorization": AUTH}
+        assert (await client.post(url, json=BODY, headers=headers)).status_code == 200
+        assert (await opaque.post(bypass.origin.url + PATH, json=BODY)).status_code == 200
+        assert (
+            await client.post(protected.origin.url + "/v1/unknown", json=BODY)
+        ).status_code == 403
+        with pytest.raises(httpx.ProxyError, match="403"):
+            await client.post(url.replace(HOST, "denied.test"), json=BODY)
+
+        assert len(protected.provider.seen) == len(bypass.provider.seen) == 1
+
+    records = [json.loads(line) for line in lab.audit.read_text(encoding="utf-8").splitlines()]
+    decisions = [record for record in records if record["event"].startswith("forward.")]
+    assert [record["event"] for record in decisions] == [
+        "forward.protect",
+        "forward.bypass",
+        "forward.block",
+        "forward.block",
+    ]
+    for record in decisions:
+        assert record.keys() == {
+            "event",
+            "schema_version",
+            "time",
+            "ts",
+            "request_id",
+            "session_id",
+        }
+        assert record["request_id"] is None and record["session_id"] is None
+
+    args = ["audit", "stats", str(lab.audit)]
+    runner = CliRunner()
+    result = runner.invoke(cli, [*args, "--json"])
+    assert result.exit_code == 0, result.output
+    summary = json.loads(result.output)
+    assert summary["forward"] == {"protect": 1, "bypass": 1, "block": 2}
+    assert summary["events"]["proxy.request"] == summary["events"]["proxy.response"] == 1
+    result = runner.invoke(cli, args)
+    assert result.exit_code == 0, result.output
+    assert "Protect 1, Bypass 1, Block 2" in result.output
+    assert "Blocked:    0 (unknown route)" in result.output
+
+
+@pytest.mark.parametrize("tls", [False, True], ids=["http", "https"])
+async def test_forward_audit_reply_failure_counts_only_protect(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tls: bool
+) -> None:
+    write_reply = forward_server.write_reply
+    failed = False
+
+    async def fail_first_response(conn: h11.Connection, write: Write, reply: Reply) -> None:
+        nonlocal failed
+        if reply.status_code == 200 and not failed:
+            failed = True
+            raise ValueError("synthetic response serialization failure")
+        await write_reply(conn, write, reply)
+
+    monkeypatch.setattr(forward_server, "write_reply", fail_first_response)
+    async with (
+        _origin(tmp_path / "origin", tls=tls) as origin,
+        _proxy(tmp_path, [origin], protect=[_rule(origin, "openai")], tls_interception=tls) as lab,
+        lab.client() as client,
+    ):
+        url = origin.origin.url + PATH
+        assert (await client.post(url, json=BODY)).status_code == 400
+        assert failed and len(origin.provider.seen) == 1
+        assert (await client.post(origin.origin.url + "/v1/unknown", json=BODY)).status_code == 403
+        assert (await client.post(url, json=BODY)).status_code == 200
+        assert len(origin.provider.seen) == 2
+
+    decisions = [
+        record["event"]
+        for line in lab.audit.read_text(encoding="utf-8").splitlines()
+        if (record := json.loads(line))["event"].startswith("forward.")
+    ]
+    assert decisions == ["forward.protect", "forward.block", "forward.protect"]
 
 
 @pytest.mark.parametrize("prefix", [9, -1], ids=["split", "whole"])

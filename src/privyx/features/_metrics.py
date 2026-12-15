@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from privyx.core import listen
-from privyx.events import AuditEvent, AuditWriteFailed
+from privyx.events import AuditEvent, AuditWriteFailed, ForwardBlock, ForwardBypass, ForwardProtect
 from privyx.features._base import Feature
 
 
@@ -34,6 +34,15 @@ class AuditStats:
     write_failures: int = 0
     first_ts: float | None = None
     last_ts: float | None = None
+
+    @property
+    def forward(self) -> dict[str, int]:
+        """Listener decisions explicitly recorded in the log."""
+        return {
+            "protect": self.events[ForwardProtect.name],
+            "bypass": self.events[ForwardBypass.name],
+            "block": self.events[ForwardBlock.name],
+        }
 
     def add(self, record: dict[str, Any]) -> None:
         event = record["event"]
