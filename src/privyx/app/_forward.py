@@ -32,21 +32,6 @@ if TYPE_CHECKING:
     from privyx.security import ForwardCA, ForwardCAStatus
 
 
-def _ca(
-    settings: Settings, protected: dict[ForwardOrigin, dict[str, str]]
-) -> tuple[ForwardCA, ForwardCAStatus] | None:
-    from privyx.security import ForwardCA, ForwardCAError
-
-    if not any(origin.scheme == "https" for origin in protected):
-        return None
-    ca = ForwardCA(Path(settings.proxy.forward.ca_dir).expanduser())
-    try:
-        status = ca.load()
-    except ForwardCAError as exc:
-        raise ConfigError(str(exc)) from None
-    return ca, status
-
-
 def upstream_context(settings: Settings) -> ssl.SSLContext:
     bundle = settings.proxy.forward.upstream_ca_bundle
     # Use an explicit trust bundle. OpenSSL and HTTPX environment trust are separate.
@@ -59,6 +44,34 @@ def upstream_context(settings: Settings) -> ssl.SSLContext:
         raise ConfigError("Cannot load proxy.forward.upstream_ca_bundle") from None
     context.hostname_checks_common_name = False
     return context
+
+
+def load_tls(
+    settings: Settings,
+    protected: dict[ForwardOrigin, dict[str, str]],
+    *,
+    cleanup_pending: bool = True,
+) -> tuple[ssl.SSLContext, tuple[ForwardCA, str] | None]:
+    """Load the upstream trust bundle and any required interception CA."""
+    from privyx.security import ForwardCA, ForwardCAError
+
+    ca_status: tuple[ForwardCA, ForwardCAStatus] | None = None
+    if any(origin.scheme == "https" for origin in protected):
+        try:
+            ca = ForwardCA(Path(settings.proxy.forward.ca_dir).expanduser())
+            ca_status = ca, ca.load(cleanup_pending=cleanup_pending)
+        except ForwardCAError as exc:
+            raise ConfigError(str(exc)) from None
+    context = upstream_context(settings)
+    if ca_status is None:
+        return context, None
+    ca, status = ca_status
+    if any(
+        sha256(cert).hexdigest() == status.fingerprint
+        for cert in context.get_ca_certs(binary_form=True)
+    ):
+        raise ConfigError("The forward CA cannot also be trusted as an upstream CA")
+    return context, (ca, status.fingerprint)
 
 
 @contextmanager
@@ -89,17 +102,7 @@ async def listening(
     """Serve with optional egress injection for isolated integration tests."""
     routes, bypass = validate(settings)
     config = settings.proxy.forward
-    local_ca = _ca(settings, routes)
-    context = upstream_context(settings)
-    certificate = None
-    if local_ca is not None:
-        ca, status = local_ca
-        if any(
-            sha256(cert).hexdigest() == status.fingerprint
-            for cert in context.get_ca_certs(binary_form=True)
-        ):
-            raise ConfigError("The forward CA cannot also be trusted as an upstream CA")
-        certificate = ca, status.fingerprint
+    context, certificate = load_tls(settings, routes)
     async with AsyncExitStack() as stack:
         stack.enter_context(_network_logs())
         audit = await stack.enter_async_context(app.features.running(settings))

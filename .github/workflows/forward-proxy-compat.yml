@@ -95,6 +95,9 @@ jobs:
                   "test_windows_refuses_broad_existing_dacl[.root.pending]",
                   "test_windows_refuses_broad_existing_dacl[.state.lock]",
                   "test_windows_refuses_junction_ancestor",
+                  "test_windows_refuses_readonly_staging[.root.pending]",
+                  "test_windows_refuses_readonly_staging[.leaf.key.pem]",
+                  "test_windows_refuses_readonly_staging[.leaf.cert.pem]",
               })
           for report, expected in required.items():
               cases = ElementTree.parse(report).findall(".//testcase")

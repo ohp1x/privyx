@@ -399,6 +399,8 @@ ForwardCA(sys.argv[1]).rotate()
         _assert_windows_owner_dacl(pending)
     else:
         assert stat.S_IMODE(pending.stat().st_mode) == 0o600
+    assert ca.load(cleanup_pending=False) == root
+    assert pending.exists()
     assert ca.load() == root
     assert not pending.exists()
     assert ca.rotate() != root
@@ -535,14 +537,17 @@ def _assert_windows_owner_dacl(path: Path) -> None:
 
 
 @pytest.mark.skipif(os.name != "nt", reason="Requires a native Windows NTFS filesystem")
-@pytest.mark.parametrize("target", [".", "root.private.pem", ".root.pending", ".state.lock"])
+@pytest.mark.parametrize(
+    "target",
+    [".", "root.private.pem", ".root.pending", ".state.lock", ".leaf.key.pem", ".leaf.cert.pem"],
+)
 def test_windows_refuses_broad_existing_dacl(state_path: Path, target: str) -> None:
     security = import_module("win32security")
     rights = import_module("ntsecuritycon")
     ca = ForwardCA(state_path)
     ca.init()
     path = state_path / target
-    if target == ".root.pending":
+    if target in {".root.pending", ".leaf.key.pem", ".leaf.cert.pem"}:
         path.touch()
     dacl = security.GetNamedSecurityInfo(
         str(path),
@@ -561,8 +566,41 @@ def test_windows_refuses_broad_existing_dacl(state_path: Path, target: str) -> N
         dacl,
         None,
     )
-    with pytest.raises(ForwardCAError, match="permissions"):
-        ca.load()
+    for cleanup in (False, True):
+        with pytest.raises(ForwardCAError, match="permissions"):
+            ca.load(cleanup_pending=cleanup)
+        assert path.exists()
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Requires a native Windows NTFS filesystem")
+@pytest.mark.parametrize("name", [".root.pending", ".leaf.key.pem", ".leaf.cert.pem"])
+def test_windows_refuses_readonly_staging(state_path: Path, name: str) -> None:
+    windows = import_module("privyx.security._forward_ca_windows")
+    ca = ForwardCA(state_path)
+    root = ca.init()
+    with windows.open_state(state_path, create=False) as state:
+        with state.open_file(name, windows.win32con.GENERIC_WRITE, windows.win32con.CREATE_NEW):
+            pass
+
+    staged = state_path / name
+    staged.write_bytes(b"interrupted staging fixture")
+    _assert_windows_owner_dacl(staged)
+    attributes = windows.win32file.GetFileAttributes(str(staged))
+    readonly = attributes | windows.win32con.FILE_ATTRIBUTE_READONLY
+    windows.win32file.SetFileAttributes(str(staged), readonly)
+    try:
+        for cleanup in (False, True):
+            with pytest.raises(ForwardCAError, match="permissions"):
+                ca.load(cleanup_pending=cleanup)
+            assert staged.read_bytes() == b"interrupted staging fixture"
+            assert windows.win32file.GetFileAttributes(str(staged)) == readonly
+    finally:
+        windows.win32file.SetFileAttributes(str(staged), attributes)
+
+    assert ca.load(cleanup_pending=False) == root
+    assert staged.exists()
+    assert ca.load() == root
+    _assert_state_files(state_path)
 
 
 @pytest.mark.skipif(os.name != "nt", reason="Requires a native Windows NTFS filesystem")
@@ -602,6 +640,9 @@ ForwardCA(sys.argv[1]).server_context(sys.argv[2])
     staged_key = state_path / ".leaf.key.pem"
     _assert_windows_owner_dacl(staged_key)
     assert staged_key.read_bytes().startswith(b"-----BEGIN ENCRYPTED PRIVATE KEY-----")
+    assert ca.load(cleanup_pending=False) == root
+    assert staged_key.exists()
+    assert (state_path / ".leaf.cert.pem").exists()
     assert ca.load() == root
     _assert_state_files(state_path)
     _handshake(ca.server_context(HOST), root.public_pem, HOST)

@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- **CLI:** `doctor` checks forward proxy configuration and certificate readiness and reports the effective Protect, Bypass and Block rules
+
 ## [0.4.4] - 2026-12-15
 
 ### Added
