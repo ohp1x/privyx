@@ -10,6 +10,7 @@ so neither can expose more than the audit log already does.
 from __future__ import annotations
 
 from collections import Counter
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -46,14 +47,13 @@ class AuditStats:
 
     def add(self, record: dict[str, Any]) -> None:
         event = record["event"]
-        self.events[event] += 1
-        ts = record.get("ts")
-        if isinstance(ts, int | float):
-            self.first_ts = ts if self.first_ts is None else min(self.first_ts, ts)
-            self.last_ts = ts if self.last_ts is None else max(self.last_ts, ts)
+        event_count = self.events[event] + 1
         if event == "session.transform":
-            self.entities.update(record.get("entity_counts") or {})
-            self.detector.update(record.get("detector_counts") or {})
+            # Either update can fail. Stage only this record's keys before applying both.
+            entities = _count_updates(self.entities, record.get("entity_counts") or {})
+            detector = _count_updates(self.detector, record.get("detector_counts") or {})
+            dict.update(self.entities, entities)
+            dict.update(self.detector, detector)
         elif event == "session.restore":
             self.restored += record.get("transformations") or 0
         elif event == "proxy.response":
@@ -63,6 +63,11 @@ class AuditStats:
                 self.tokens.update({k: v for k, v in usage.items() if isinstance(v, int)})
         elif event == "proxy.error":
             self.errors[record.get("phase") or "unknown"] += 1
+        self.events[event] = event_count
+        ts = record.get("ts")
+        if isinstance(ts, int | float):
+            self.first_ts = ts if self.first_ts is None else min(self.first_ts, ts)
+            self.last_ts = ts if self.last_ts is None else max(self.last_ts, ts)
 
     def prometheus(self) -> str:
         """Render the totals in the Prometheus text exposition format."""
@@ -117,6 +122,18 @@ class AuditStats:
             f"privyx_audit_write_failures_total {self.write_failures}",
         ]
         return "\n".join(lines) + "\n"
+
+
+def _count_updates(totals: Counter[str], counts: Any) -> Mapping[str, int]:
+    """Compute the affected values with the same rules as Counter.update."""
+    if isinstance(counts, Mapping):
+        if not totals or not counts:
+            return counts
+        return {key: count + totals.get(key, 0) for key, count in counts.items()}
+    updates: dict[str, int] = {}
+    for key in counts:
+        updates[key] = updates.get(key, totals.get(key, 0)) + 1
+    return updates
 
 
 def _family(name: str, kind: str, help_: str, label: str, counts: Counter[str]) -> list[str]:

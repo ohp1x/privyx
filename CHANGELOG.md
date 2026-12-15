@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- **CLI:** `audit stats` excludes skipped audit records from all totals and the reported period
+
 ## [0.4.5] - 2026-12-15
 
 ### Added
