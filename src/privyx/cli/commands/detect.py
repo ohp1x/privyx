@@ -93,13 +93,16 @@ async def _detect(text: str, policy: bool, transform: bool, explain: bool, as_js
             for reason in item.found_by:
                 click.echo(f"        found by  {reason}")
             click.echo(f"        {item.outcome}")
-        return
+        if not transform:
+            return
     spans = await inspection.spans(text, policy=policy)
     if not spans:
-        click.echo("No sensitive entities detected.")
+        if not explain:
+            click.echo("No sensitive entities detected.")
         return
-    for span in spans:
-        click.echo(f"  {span.start:>4}:{span.end:<4}  {span.entity:<16}  {span.text!r}")
+    if not explain:
+        for span in spans:
+            click.echo(f"  {span.start:>4}:{span.end:<4}  {span.entity:<16}  {span.text!r}")
     if transform:
         click.echo("")
         click.echo(await inspection.preview(text, policy=policy))
