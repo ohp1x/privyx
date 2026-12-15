@@ -998,6 +998,41 @@ def test_audit_stats_summarizes_the_log(runner: CliRunner, tmp_path: Path) -> No
     assert "Sessions:   1 created" in recent.output
 
 
+def test_audit_stats_excludes_skipped_records(runner: CliRunner, tmp_path: Path) -> None:
+    log = tmp_path / "audit.log"
+    valid = [
+        {"ts": 1, "event": "proxy.response", "duration_ms": 100, "usage": {"input": 2}},
+        {"ts": 2, "event": "session.transform", "entity_counts": {"EMAIL": 1}},
+        {"ts": 3, "event": "session.restore", "transformations": 2},
+        {"ts": 4, "event": "proxy.error", "phase": "upstream"},
+    ]
+    invalid = [
+        {"ts": 5, "event": "proxy.response", "duration_ms": "bad", "usage": {"input": 9}},
+        {
+            "ts": 6,
+            "event": "session.transform",
+            "entity_counts": {"EMAIL": 9},
+            "detector_counts": 1,
+        },
+        {"ts": 7, "event": "session.restore", "transformations": "bad"},
+        {"ts": 0, "event": "proxy.error", "phase": ["upstream"]},
+    ]
+    args = ["audit", "stats", str(log)]
+    log.write_text("\n".join(map(json.dumps, valid)) + "\n", encoding="utf-8")
+    clean = runner.invoke(cli, [*args, "--json"])
+    assert clean.exit_code == 0, clean.output
+
+    log.write_text("\n".join(map(json.dumps, [*valid, *invalid])) + "\n", encoding="utf-8")
+    mixed = runner.invoke(cli, [*args, "--json"])
+    assert mixed.exit_code == 0, mixed.output
+    assert json.loads(mixed.stdout) == {**json.loads(clean.stdout), "skipped": len(invalid)}
+
+    human = runner.invoke(cli, args)
+    assert human.exit_code == 0, human.output
+    assert "Responses:  1 (avg 0.10s)" in human.output
+    assert "Skipped 4 unreadable line(s)" in human.stderr
+
+
 def test_audit_stats_reads_the_configured_path(
     runner: CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
