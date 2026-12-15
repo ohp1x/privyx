@@ -159,14 +159,21 @@ class SeenRequest:
 
 
 FixtureResponse = Callable[[SeenRequest], tuple[bytes, bytes]]
+FixtureStream = Callable[[SeenRequest], tuple[list[bytes], list[bytes]]]
 
 
 class Provider:
     def __init__(
-        self, context: ssl.SSLContext | None, pause: str = "", reply: FixtureResponse | None = None
+        self,
+        context: ssl.SSLContext | None,
+        pause: str = "",
+        reply: FixtureResponse | None = None,
+        stream: FixtureStream | None = None,
     ) -> None:
         self.context = context
         self.reply = reply
+        self.stream = stream
+        self.finish = asyncio.Event()
         self.status = 200
         self.location = ""
         self.failure: str | None = None
@@ -195,6 +202,38 @@ class Provider:
         seen = SeenRequest(request.method, request.target, dict(request.headers), body)
         self.seen.append(seen)
         self.received.set()
+        if self.stream is not None:
+            early, final = self.stream(seen)
+            await write(
+                conn.send(
+                    h11.Response(
+                        status_code=200,
+                        headers=[
+                            (b"content-type", b"text/event-stream"),
+                            (b"connection", b"close"),
+                        ],
+                    )
+                )
+            )
+            for event in early:
+                await write(conn.send(h11.Data(data=event)))
+            self.stream_sent.set()
+            async with asyncio.TaskGroup() as group:
+                peer = group.create_task(read(1))
+                release = group.create_task(self.finish.wait())
+                await asyncio.wait((peer, release), return_when=asyncio.FIRST_COMPLETED)
+                if peer.done():
+                    release.cancel()
+                    assert peer.result() == b""
+                    self.disconnect.set()
+                    return
+                peer.cancel()
+            for event in final:
+                await write(conn.send(h11.Data(data=event)))
+            await write(conn.send(h11.EndOfMessage()))
+            if self.context is not None:
+                await tls.notify_close()
+            return
         if self.reply is not None:
             content_type, data = self.reply(seen)
             await write(
@@ -294,6 +333,7 @@ async def _origin(
     san: str | None = None,
     pause: str = "",
     reply: FixtureResponse | None = None,
+    stream: FixtureStream | None = None,
 ) -> AsyncIterator[OriginLab]:
     await asyncio.to_thread(tmp.mkdir)
     root = _certificate(tmp / "ca", "Fixture CA")
@@ -303,7 +343,7 @@ async def _origin(
     if context is not None:
         context.load_cert_chain(tmp / "leaf.pem", tmp / "leaf.key")
         context.sni_callback = lambda _tls, name, _context: sni.append(name)
-    provider = Provider(context, pause, reply)
+    provider = Provider(context, pause, reply, stream)
     async with provider.server.listen(provider):
         origin = ForwardOrigin("https" if tls else "http", host, provider.server.port)
         yield OriginLab(origin, provider, tmp / "ca.pem", sni)
