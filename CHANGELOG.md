@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- **CLI:** `config routes --check URL` previews a forward proxy routing decision offline without displaying the URL
+
 ### Fixed
 
 - **CLI:** `doctor` checks forward proxy configuration and certificate readiness and reports the effective Protect, Bypass and Block rules

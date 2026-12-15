@@ -33,6 +33,11 @@ prefix retains the prefix on the wire. `bypass` is for dedicated, trusted non-AI
 HTTPS origins. It tunnels the entire TLS connection, trusts the provider as the
 application normally would, and does not inspect or mask any content on it.
 
+To preview the routing decision for one endpoint offline, run
+`privyx -c forward.yaml config routes --check https://api.openai.com/v1/responses`.
+The preview covers routing only. See the [CLI reference](cli.md#privyx-config-routes)
+for the decisions and JSON format.
+
 See [application and system proxy setup](forward-proxy-systems.md) for
 client proxy options and how to check failover. Start with Chat Completions,
 OpenAI Responses, Anthropic Messages, Gemini JSON/SSE, or a custom endpoint

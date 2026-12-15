@@ -683,7 +683,7 @@ privyx config edit [--project]
 privyx config path
 privyx config schema
 privyx config validate [FILE]
-privyx config routes [--json]
+privyx config routes [--check URL] [--json]
 privyx config trust
 privyx config lint [--json]
 ```
@@ -824,6 +824,27 @@ $ privyx -c gateway.yaml config routes --json
   "other": "404"
 }
 ```
+
+In forward mode, use `--check URL` to preview the route for one absolute HTTP
+or HTTPS endpoint without a running listener:
+
+```console
+$ privyx -c forward.yaml config routes --check https://api.openai.com/v1/responses
+Protect (responses)
+Routing only.
+```
+
+Protect applies to a supported POST path at an exact origin (scheme, host and
+port). Bypass applies to the entire configured HTTPS origin, regardless of path.
+Block covers denied origins, unlisted origins and unsupported Protect paths.
+Leave credentials out of the URL. The preview omits the URL and ignores query
+parameters when matching routes. It checks routing only. Use `doctor` to check
+forward configuration and certificate readiness.
+
+With `--json`, a preview includes `decision` (`"Protect"`, `"Bypass"` or
+`"Block"`) and `"scope": "routing"`, plus `dialect` for Protect. All three
+decisions exit with status 0. Invalid URLs, configuration errors, and use
+outside forward mode exit with status 1 and write the error to stderr.
 
 ### `privyx config trust`
 

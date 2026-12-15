@@ -428,6 +428,126 @@ def test_validate_names_the_old_keys_and_fails_on_an_invalid_config(
     assert failed.exit_code == 1
 
 
+@pytest.fixture
+def forward_route_config(tmp_path: Path) -> Path:
+    config = tmp_path / "forward.yaml"
+    config.write_text(
+        """
+proxy:
+  mode: forward
+  forward:
+    auth:
+      password: op://example/private/password
+    providers: [google]
+    protect:
+      - origin: https://llm.example.com:8443
+        path_prefix: /api
+        dialects: [openai]
+      - origin: http://llm.example.com
+        dialects: [responses]
+    bypass: [https://status.example.com, https://blocked.example.com]
+    block: [https://blocked.example.com]
+""",
+        encoding="utf-8",
+    )
+    return config
+
+
+@pytest.mark.parametrize(
+    ("url", "decision", "dialect"),
+    [
+        (
+            "https://LLM.example.com:8443/api/v1/chat/completions?key=sample-query",
+            "Protect",
+            "openai",
+        ),
+        ("http://llm.example.com:80/v1/responses", "Protect", "responses"),
+        (
+            "https://generativelanguage.googleapis.com/v1beta/models/sample-model:generateContent",
+            "Protect",
+            "gemini",
+        ),
+        (
+            "https://generativelanguage.googleapis.com/v1beta/models/sample%2Fmodel:generateContent",
+            "Block",
+            None,
+        ),
+        ("https://llm.example.com/api/v1/chat/completions", "Block", None),
+        ("https://llm.example.com:8443/v1/chat/completions", "Block", None),
+        ("https://llm.example.com:8443/api/v1/v1/chat/completions", "Block", None),
+        ("https://llm.example.com:8443/api/v1/responses", "Block", None),
+        ("https://llm.example.com:8443/api/sample-private-path", "Block", None),
+        ("https://llm.example.com:8443/api/%76%31/chat/completions", "Block", None),
+        ("http://llm.example.com:8443/api/v1/chat/completions", "Block", None),
+        ("https://status.example.com:443/sample-private%20path", "Bypass", None),
+        ("https://status.example.com:8443", "Block", None),
+        ("http://status.example.com", "Block", None),
+        ("https://blocked.example.com", "Block", None),
+        ("https://unlisted.example.com", "Block", None),
+    ],
+)
+def test_routes_check_previews_the_forward_policy(
+    runner: CliRunner, forward_route_config: Path, url: str, decision: str, dialect: str | None
+) -> None:
+    args = ["-c", str(forward_route_config), "config", "routes", "--check", url]
+    result = runner.invoke(cli, args)
+    assert result.exit_code == 0, result.output
+    assert (
+        result.stdout == (f"{decision} ({dialect})" if dialect else decision) + "\nRouting only.\n"
+    )
+    assert result.stderr == ""
+
+    result = runner.invoke(cli, [*args, "--json"])
+    assert result.exit_code == 0, result.output
+    expected = {"decision": decision, "scope": "routing"}
+    if dialect is not None:
+        expected["dialect"] = dialect
+    assert json.loads(result.stdout) == expected
+    assert result.stderr == ""
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "",
+        "sample-secret",
+        "ftp://llm.example.com?key=sample-secret",
+        "https://sample-user:sample-secret@llm.example.com?key=sample-query",
+        "https://llm.example.com:sample-secret/path",
+        "https://[sample-secret]/",
+        "https://llm.example.com/path#sample-secret",
+    ],
+)
+def test_routes_check_redacts_invalid_urls(
+    runner: CliRunner, forward_route_config: Path, url: str
+) -> None:
+    args = ["-c", str(forward_route_config), "config", "routes", "--check", url, "--json"]
+    result = runner.invoke(cli, args)
+    assert result.exit_code == 1, result.output
+    assert result.stdout == ""
+    assert result.stderr == (
+        "Error: --check requires a valid absolute HTTP or HTTPS URL without credentials\n"
+    )
+
+
+def test_routes_check_requires_forward_mode(
+    runner: CliRunner, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from privyx.app import Privyx
+
+    def unexpected_setup(*args: Any) -> None:
+        pytest.fail("Route preview must not set up plugins or resolve secret references")
+
+    monkeypatch.setattr(Privyx, "_set_up", unexpected_setup)
+    monkeypatch.setattr(Privyx, "_resolve", unexpected_setup)
+    result = runner.invoke(
+        cli, ["config", "routes", "--check", "https://llm.example.com?key=sample-secret"]
+    )
+    assert result.exit_code == 1
+    assert result.stdout == ""
+    assert result.stderr == "Error: --check requires proxy.mode: forward\n"
+
+
 def test_routes_shows_the_masked_paths(runner: CliRunner) -> None:
     result = runner.invoke(cli, ["config", "routes"])
 
