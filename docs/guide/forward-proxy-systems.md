@@ -78,14 +78,44 @@ proxy hop.
 | Python HTTPX | Pass an `httpx.Proxy` with `auth=(username, password)` as `proxy=`, and an `ssl.SSLContext` that loads the CA as `verify=`. With `trust_env=False`, pass both settings on the client or SDK transport. | Linux product tests exercised HTTPS Protect and opaque CONNECT with separate trust bundles. SDKs and other transports need their own tests. |
 | Python Requests 2.34.2 | Set `HTTPS_PROXY` and `REQUESTS_CA_BUNDLE` in the client process. Requests also accepts explicit `proxies=` and `verify=` arguments. | **Verified** with proxy and CA environment variables for HTTPS Protect and JSON Chat Completions, with redirects disabled. HTTP absolute-form and `NO_PROXY` were checked against a reference proxy. |
 | Node.js 24.24.0 | Set `NODE_USE_ENV_PROXY=1`, `HTTPS_PROXY`, and `NODE_EXTRA_CA_CERTS` before the process starts. Verify any SDK-specific agent, dispatcher, or CA configuration separately. | **Verified** with `fetch()` and `https.request()` for HTTPS Protect and JSON Chat Completions. For plain HTTP in a reference test, `fetch()` sent CONNECT and `http.request()` sent an absolute URL. Protect expects absolute-form for plain HTTP. |
-| OpenAI Python SDK 3.63.0 | Pass a configured HTTPX client as `http_client=` and retain the provider's `base_url`. Match the sync or async SDK to the corresponding HTTPX client. | **Verified** for JSON Chat Completions in sync and async clients, and JSON Responses in the sync client. The tests disabled retries. Streaming and other transports need separate checks. |
-| Anthropic Python SDK 2.17.0 | Pass a proxy and CA-configured client as `http_client=` and retain the provider's `base_url`. The test used `httpx2` 2.12.0. | **Verified** for JSON Messages in sync and async clients with retries disabled. Streaming and other transports need separate checks. |
+| OpenAI Python SDK | Pass a client with proxy authentication and CA trust as `http_client=` and retain the provider's `base_url`. Match the sync or async SDK to the corresponding transport client. | **Verified** with 3.63.0 for JSON Chat Completions (sync and async) and JSON Responses (sync). See [Python SDK streaming checks](#python-sdk-streaming-checks) for 3.66.0. |
+| Anthropic Python SDK | Pass a client with proxy authentication and CA trust as `http_client=` and retain the provider's `base_url`. Match the sync or async SDK to the corresponding transport client. | **Verified** with 2.17.0 and `httpx2` 2.12.0 for JSON Messages (sync and async). See [Python SDK streaming checks](#python-sdk-streaming-checks) for 2.20.0. |
 | Desktop apps, SDKs, and gateways | Find the transport used for each request, including background workers, logins, and retries. Some use OS routing and a separate CA bundle. | Verify each client/version and transport with a stub. Protect uses HTTP/1.1 and cannot satisfy unchanged certificate pins or end-to-end client TLS certificates. |
 
 When an option replaces the client's default root bundle, use a dedicated
 copy of the usual bundle with the public Privyx CA appended if the app needs
 other roots. A fixture with its own CA can use a minimal test bundle. Keep
 certificate and hostname verification enabled. [curl options](https://curl.se/docs/manpage.html) · [HTTPX proxy and TLS](https://www.python-httpx.org/advanced/proxies/) · [HTTPX SSL contexts](https://www.python-httpx.org/advanced/ssl/) · [Requests](https://requests.readthedocs.io/en/stable/user/advanced/#proxies) · [Node networking](https://nodejs.org/learn/http/enterprise-network-configuration)
+
+### Python SDK streaming checks
+
+The tests used Python 3.12 on Linux x86-64 with `httpx2` 2.12.0 and
+`httpcore2` 2.12.0 for the SDK transport. Each client used authenticated
+CONNECT over the Privyx loopback listener, then TLS with a client-local CA
+bundle. Privyx verified the synthetic origin with a separate CA bundle.
+SDK retries and transport environment settings were disabled.
+
+| Streaming API | SDK version | Sync | Async |
+| --- | --- | --- | --- |
+| OpenAI Chat Completions | 3.66.0 | Verified | Verified |
+| OpenAI Responses | 3.66.0 | Verified | Verified |
+| Anthropic Messages | 2.20.0 | Verified | Verified |
+
+In each case, the origin received the original host, API path, and provider
+bearer credential with masked input. The origin split a pseudonym across
+two text events and held the final events until the SDK received the full
+restored text. Closing the sync stream or cancelling the async reader
+closed the upstream connection while those events were still held. A
+second request on the same SDK client received its completion events.
+
+These checks cover text SSE from controlled origins. Live providers,
+other SDK transports, tool events, and retry or fallback behavior need
+separate verification.
+
+```sh
+uv run --locked --extra dev --extra forward --extra providers pytest -q \
+  tests/integration/test_forward_sdk_streaming.py
+```
 
 ### Gateway and agent checks
 
