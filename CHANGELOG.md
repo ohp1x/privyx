@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Added
 
 - **CLI:** `config routes --check URL` previews a forward proxy routing decision offline without displaying the URL
+- **CLI:** `audit stats` reports protected forward requests, bypass tunnels, and blocked attempts without recording destinations
 
 ### Fixed
 

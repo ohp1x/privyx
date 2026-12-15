@@ -136,7 +136,7 @@ async def listening(
             protected[origin] = Protect(table, pipeline)
         await app._events.emit(AppStarting())
         stack.push_async_callback(app._events.emit, AppStopping())
-        listener = Listener(config, protected, bypass, network, certificate)
+        listener = Listener(config, protected, bypass, network, certificate, audit=audit)
         try:
             async with listener.listen(settings.server.host, settings.server.port) as port:
                 yield port

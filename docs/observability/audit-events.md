@@ -28,7 +28,8 @@ columns:
 ## Events
 
 Events are named `<domain>.<action>`: `session.*` events concern a session's
-mapping, `proxy.*` events one HTTP exchange, and `run.*` events one
+mapping, `proxy.*` events one HTTP exchange, `forward.*` events the forward
+listener's decisions, and `run.*` events one
 `privyx run` launch.
 
 ### `session.created`
@@ -144,6 +145,25 @@ unmasked, or one was blocked or failed
 | `passthrough` | int | Requests on paths outside `proxy.routes`, forwarded without masking. |
 | `blocked` | int | Requests on paths outside `proxy.routes`, refused because `proxy.passthrough_unknown` is false, or outside `provider.path_mapping.strip_prefix`. |
 | `failed` | int | [`proxy.error`](#proxyerror) events. A `transform` failure was refused without forwarding; an `upstream` failure of a request passed through also counts in `passthrough`. |
+
+### Forward proxy decisions
+
+| Event | Counted once when |
+|---|---|
+| `forward.protect` | The listener hands an HTTP or intercepted HTTPS application request to the masking pipeline. This includes requests that later fail inside the pipeline. |
+| `forward.bypass` | The listener connects to the origin and sends the successful CONNECT response for an opaque tunnel, regardless of the traffic relayed. |
+| `forward.block` | The listener refuses an attempt before handing it to the pipeline or opening a bypass tunnel. This includes authentication, routing and request validation refusals, and setup failures for which the listener issues an HTTP refusal. |
+
+A successful CONNECT for interception counts only when the application request
+arrives and is dispatched or refused. A disconnect or failed TLS handshake
+without an HTTP refusal counts in none of these totals. The records contain only the
+standard envelope and use null request and session IDs. They carry no
+destination, URL, headers, credentials, or payload.
+
+`privyx audit stats` shows a Forward line when the selected records contain
+forward decisions. JSON always includes a `forward` object with `protect`,
+`bypass`, and `block` counts. Older files yield zero for all three keys because
+the totals use only explicit `forward.*` events.
 
 ### `run.budget_exceeded`
 A tool launched with `privyx run` reached its profile's

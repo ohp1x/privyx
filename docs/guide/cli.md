@@ -1006,7 +1006,8 @@ privyx audit find [FILE] --conversation -
 | `watch` | `--follow` / `--no-follow` | Keep showing new records (default) or stop. |
 | `find` | `--conversation` | The events of one agent conversation, given its ID in a file or on stdin (`-`), such as Claude Code's session ID. Needs [`features.audit.conversation_ref`](../observability/audit-events.md#finding-a-conversation). |
 
-See [Audit events](../observability/audit-events.md) for what each event holds.
+See [Audit events](../observability/audit-events.md#forward-proxy-decisions) for
+the forward decision totals and what each event holds.
 
 ## `privyx hook install`
 
