@@ -1039,6 +1039,37 @@ def test_audit_stats_summarizes_the_log(runner: CliRunner, tmp_path: Path) -> No
     assert "Sessions:   1 created" in recent.output
 
 
+@pytest.mark.parametrize(
+    ("options", "first", "count"),
+    [([], 98, 4), (["--since", "1s"], 99, 3), (["--since", "0s"], 100, 2)],
+    ids=["unbounded", "one-second", "zero-seconds"],
+)
+def test_audit_stats_since_uses_an_inclusive_cutoff(
+    runner: CliRunner,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    options: list[str],
+    first: int,
+    count: int,
+) -> None:
+    from privyx.app._services import _audit
+
+    monkeypatch.setattr(_audit, "time", SimpleNamespace(time=lambda: 100.0))
+    log = tmp_path / "audit.log"
+    log.write_text(
+        "".join(json.dumps({"ts": ts, "event": "proxy.request"}) + "\n" for ts in range(98, 102)),
+        encoding="utf-8",
+    )
+
+    result = runner.invoke(cli, ["audit", "stats", str(log), "--json", *options])
+
+    assert result.exit_code == 0, result.output
+    summary = json.loads(result.stdout)
+    assert (summary["first"], summary["last"]) == (first, 101)
+    assert summary["events"] == {"proxy.request": count}
+    assert summary["skipped"] == 0
+
+
 def test_audit_stats_excludes_skipped_records(runner: CliRunner, tmp_path: Path) -> None:
     log = tmp_path / "audit.log"
     valid = [

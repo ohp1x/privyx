@@ -1013,7 +1013,7 @@ privyx audit find [FILE] --conversation -
 
 | Command | Option | Description |
 |---|---|---|
-| `stats` | `--since` | Only count events from the last `30m`, `12h`, `7d`, `2w`. |
+| `stats` | `--since` | Count events at or after the cutoff given by a duration such as `30m`, `12h`, `7d`, or `2w`. Use `0s` to set the cutoff to the current time. Omit the option to count the entire log. |
 | `stats` | `--json` | Write the summary as JSON. |
 | `tail` | `-n`, `--lines` | Recent events to show first. Default `10`. |
 | `tail` | `--follow` / `--no-follow` | Keep printing new events (default) or stop. |

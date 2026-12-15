@@ -11,6 +11,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **CLI:** `audit stats` excludes skipped audit records from all totals and the reported period
 - **CLI:** `audit tail` in follow mode waits for the final newline of a record already being written at startup
 - **CLI:** `detect --explain --transform` prints the masked preview alongside the explanation when there are spans to mask
+- **CLI:** `audit stats --since 0s` counts only events timestamped at or after the current time
 
 ## [0.4.5] - 2026-12-15
 
