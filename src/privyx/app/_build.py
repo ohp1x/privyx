@@ -213,7 +213,11 @@ async def open_provider(settings: Settings, app: Privyx | None = None) -> Provid
 
 
 async def build_engine(
-    settings: Settings, app: Privyx | None = None, *, audit: AuditLogger | None = None
+    settings: Settings,
+    app: Privyx | None = None,
+    *,
+    audit: AuditLogger | None = None,
+    on_rollback: Callable[[], None] | None = None,
 ) -> tuple[PrivacyEngine, Closer]:
     """Assemble a :class:`PrivacyEngine` from ``settings``, its components opened.
 
@@ -224,6 +228,7 @@ async def build_engine(
         audit: Optional audit logger the engine emits privacy events to.  When
             omitted the engine gets a no-op logger, so diagnostic callers (e.g.
             ``privyx doctor``) write no audit trail.
+        on_rollback: Notify the caller before closing components after a failed open.
 
     Returns:
         ``(engine, close)``.  ``close`` closes the components in reverse order
@@ -251,6 +256,8 @@ async def build_engine(
                 await component.open(services)
                 opened.append(component)
     except BaseException:
+        if on_rollback is not None:
+            on_rollback()
         await _close(opened)
         raise
     engine = PrivacyEngine(

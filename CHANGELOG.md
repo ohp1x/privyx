@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- **Python API:** use async Chat Completions SDK clients in process with request masking and response restoration, including streaming
+
 ### Fixed
 
 - **CLI:** `audit stats` excludes skipped audit records from all totals and the reported period

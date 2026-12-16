@@ -37,7 +37,7 @@ from __future__ import annotations
 import asyncio
 import importlib
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager, suppress
 from functools import cached_property
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
@@ -45,6 +45,7 @@ from typing import TYPE_CHECKING, Any, cast
 from privyx.core import Component, ConfigError, Event, EventBus, Registry
 
 if TYPE_CHECKING:
+    import httpx
     from fastapi import APIRouter
 
     from privyx.app._services._agents import Agents
@@ -379,6 +380,13 @@ class Privyx:
         tasks, and the last one to leave closes it: a server holds one open
         for all its calls.
         """
+        async with self._engine_context() as engine:
+            yield engine
+
+    @asynccontextmanager
+    async def _engine_context(
+        self, on_rollback: Callable[[], None] | None = None
+    ) -> AsyncIterator[PrivacyEngine]:
         from privyx.app._build import build_engine
         from privyx.app._plugins import load_plugins
 
@@ -386,7 +394,9 @@ class Privyx:
             if self._engine is None:
                 settings = self.settings
                 load_plugins(settings, self)
-                self._engine, self._close_engine = await build_engine(settings, self)
+                self._engine, self._close_engine = await build_engine(
+                    settings, self, on_rollback=on_rollback
+                )
             engine = self._engine
             self._engine_users += 1
         try:
@@ -401,6 +411,75 @@ class Privyx:
                 self._engine_closing.add(closing)
                 closing.add_done_callback(self._engine_closing.discard)
                 await asyncio.shield(closing)
+
+    @asynccontextmanager
+    async def chat_transport(
+        self, *, upstream_client: httpx.AsyncClient | None = None
+    ) -> AsyncIterator[httpx.AsyncBaseTransport]:
+        """Open an HTTPX transport for in-process async Chat Completions.
+
+        Use an OpenAI or generic provider with a Chat Completions endpoint.
+        Finish requests and consume or close their streams, then close the SDK
+        client before leaving this context. A supplied upstream client remains
+        caller-owned.
+        """
+        import httpx
+
+        from privyx.app._build import _services, build_provider
+        from privyx.app._chat import CHAT_PATH, _ChatTransport
+        from privyx.providers import GenericProvider, OpenAIProvider
+        from privyx.proxy import Pipeline
+        from privyx.proxy._cleanup import run_isolated
+        from privyx.token import FormatCodec
+
+        settings = self.settings
+        if settings.proxy.mode == "forward":
+            raise ConfigError("chat_transport needs a configured Chat Completions provider")
+
+        provider = build_provider(settings, self)
+        if type(provider) not in (GenericProvider, OpenAIProvider):
+            raise ConfigError("chat_transport supports the openai and generic providers")
+        try:
+            url = httpx.URL(provider.url(CHAT_PATH, stream=False))
+        except httpx.InvalidURL:
+            raise ConfigError("chat_transport needs a valid Chat Completions URL") from None
+        path = url.raw_path.partition(b"?")[0]
+        if (
+            url.scheme not in ("http", "https")
+            or not url.host
+            or not path.endswith(b"/chat/completions")
+        ):
+            raise ConfigError("chat_transport needs a full HTTP(S) Chat Completions endpoint")
+
+        stack = AsyncExitStack()
+        try:
+            rollback = asyncio.Event()
+            opening = stack.enter_async_context(self._engine_context(rollback.set))
+            engine = await run_isolated(opening, cancel_until=rollback)
+            stack.push_async_callback(provider.close)
+            await provider.open(_services(self, FormatCodec.default(), None))
+            upstream = settings.provider
+            pipeline = Pipeline(
+                engine,
+                provider,
+                gateway=True,
+                routes={CHAT_PATH: "openai"},
+                client=upstream_client,
+                timeout=upstream.timeout,
+                connect_timeout=upstream.connect_timeout,
+                max_connections=upstream.max_connections,
+                events=self._events,
+                shield_upstream_close=True,
+            )
+            stack.push_async_callback(pipeline.close)
+            yield await stack.enter_async_context(_ChatTransport(pipeline))
+        except BaseException:
+            # A second cancellation during teardown must not replace the original failure.
+            with suppress(asyncio.CancelledError):
+                await run_isolated(stack.aclose())
+            raise
+        else:
+            await run_isolated(stack.aclose())
 
     def _engine_lock(self) -> asyncio.Lock:
         """The lock of the running event loop: a ``Privyx`` may outlive a loop."""

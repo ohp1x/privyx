@@ -5,6 +5,23 @@ from __future__ import annotations
 from collections.abc import AsyncIterator, Callable
 from typing import Any
 
+import httpx
+
+from privyx.proxy._cleanup import run_isolated
+
+
+class ShieldedCloseStream(httpx.AsyncByteStream):
+    """Let HTTPX finish closing the upstream stream even in a cancelled scope."""
+
+    def __init__(self, stream: httpx.AsyncByteStream) -> None:
+        self._stream = stream
+
+    def __aiter__(self) -> AsyncIterator[bytes]:
+        return self._stream.__aiter__()
+
+    async def aclose(self) -> None:
+        await run_isolated(self._stream.aclose())
+
 
 class AuditedStream[T]:
     """Wrap an async generator to ensure cleanup and upstream closure on aclose.
