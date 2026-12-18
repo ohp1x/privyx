@@ -10,16 +10,25 @@ from privyx.detectors._base import Detector
 if TYPE_CHECKING:
     from privyx import Privyx
     from privyx.detectors._llm import LLMDetector
+    from privyx.detectors._local import LocalDetector
     from privyx.detectors._pattern import DEFAULT_PATTERNS
     from privyx.detectors._presidio import PresidioDetector
     from privyx.detectors._regex import RegexDetector
 
-__all__ = ["DEFAULT_PATTERNS", "Detector", "LLMDetector", "PresidioDetector", "RegexDetector"]
+__all__ = [
+    "DEFAULT_PATTERNS",
+    "Detector",
+    "LLMDetector",
+    "LocalDetector",
+    "PresidioDetector",
+    "RegexDetector",
+]
 
 #: The built-ins by type name, imported only when chosen.
 _BUILTINS = {
     "regex": "privyx.detectors._regex:RegexDetector",
     "presidio": "privyx.detectors._presidio:PresidioDetector",
+    "local_ner": "privyx.detectors._local:LocalDetector",
     "llm": "privyx.detectors._llm:LLMDetector",
 }
 

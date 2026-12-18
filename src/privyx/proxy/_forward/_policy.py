@@ -117,10 +117,12 @@ def validate(
             "Set proxy.forward.auth.password to a private 16–256 character ASCII secret"
         )
     if not settings.active_detectors or any(
-        entry.type not in {"regex", "presidio"} for entry in settings.active_detectors.values()
+        entry.type not in {"regex", "presidio", "local_ner"}
+        for entry in settings.active_detectors.values()
     ):
         raise ConfigError(
-            "Forward mode requires an enabled built-in local detector (regex or presidio)"
+            "Forward mode requires an enabled built-in local detector "
+            "(regex, presidio, or local_ner)"
         )
     if settings.plugins.enabled and (settings.plugins.paths or settings.plugins.modules):
         raise ConfigError("Forward mode does not load plugins")
