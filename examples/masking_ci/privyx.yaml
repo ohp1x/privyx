@@ -1,0 +1,11 @@
+detectors:
+  regex:
+    enabled: true
+    builtins: true
+    terms:
+      PROJECT: [apollo]
+      ORGANIZATION: [acme]
+
+policy:
+  type: strict
+  allowed: [EMAIL, PROJECT]

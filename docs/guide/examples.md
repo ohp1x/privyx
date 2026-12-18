@@ -153,6 +153,52 @@ cat tickets.jsonl | privyx mask --map map.json -f jsonl -i - -o tickets.masked.j
 privyx audit stats --since 24h
 ```
 
+## Check masking rules in CI
+
+Copy `test_masking.py` and `privyx.yaml` from the
+[`masking_ci` example](https://github.com/ohp1x/privyx/tree/main/examples/masking_ci)
+into `examples/masking_ci/` in your project. From your project root, use
+Python 3.12 or newer to install the test tools and run the example locally:
+
+```bash
+python -m venv .venv
+source .venv/bin/activate
+python -m pip install "privyx==0.4.5" "pytest>=8,<10"
+python -m pytest -q examples/masking_ci/test_masking.py
+```
+
+After installation the example runs offline. It reads the adjacent config,
+uses the regex detector, and passes no provider credentials or Privyx
+environment overrides to the subprocess.
+
+```yaml
+--8<-- "examples/masking_ci/privyx.yaml"
+```
+
+Edit `CASES` in `test_masking.py` to add synthetic inputs and expected
+`(category, start, end)` tuples. Use a case ID that describes the behavior
+without including input or matched text. Offsets count Unicode code points
+from zero, with an exclusive end. Use an empty list for input that should
+have no findings. Update `REPORTABLE_CATEGORIES` with any safe category labels
+you want to see in diagnostics. The example includes a custom term, an
+organization excluded by policy, an email after an emoji, and clean text.
+
+To see the check fail, change the expected end offset for `unicode-offsets`
+from `22` to `21` and rerun pytest. The failure shows the case ID and the
+expected and actual category and offsets. Restore `22` to make it pass again.
+
+To opt in on GitHub, copy the example's `workflow.yml` to
+`.github/workflows/masking.yml` in your project. Keep the Privyx version in the
+workflow aligned with the version you want to check.
+
+```yaml
+--8<-- "examples/masking_ci/workflow.yml"
+```
+
+The example compares the output of `privyx detect --stdin --json` after policy.
+Use an integration test with a mock upstream to verify the request payload
+sent by your application or proxy.
+
 ## Configuration recipes
 
 These files ship in the repository's
