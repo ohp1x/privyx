@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - **Examples:** opt-in pytest and CI examples check masking rules against synthetic fixtures without logging input values
 - **Python API:** use async Chat Completions SDK clients in process with request masking and response restoration, including streaming
+- **Detection:** opt into offline detection of person names and postal addresses with a locally installed model
 
 ### Fixed
 

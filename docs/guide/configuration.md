@@ -194,6 +194,7 @@ is the `regex` detector.
 | | `redis` | `redis_url`, `ttl` |
 | `detectors` | `regex` | `builtins`, `patterns`, `terms`, `merge_terms`, `term_variants`, `context`, `enable`, `disable`, `entropy_threshold`, `decode`, `normalize` |
 | | `presidio` | `language`, `model`, `entities`, `score_threshold` |
+| | `local_ner` | `model_path` |
 | | `llm` | `llm_provider`, `llm_model`, `llm_api_key`, `llm_instructions`, `llm_timeout`, `llm_max_chars`, `llm_fallback_on_error` |
 | `policy` | `default` | none |
 | | `strict` | `allowed` |
@@ -757,7 +758,7 @@ A detector that used the old `yaml` type is a `regex` detector with
 
 | Key | Default | Description |
 |---|---|---|
-| `type` | the entry's name | `regex`, `presidio`, `llm`, or a plugin detector. |
+| `type` | the entry's name | `regex`, `presidio`, `local_ner`, `llm`, or a plugin detector. |
 | `enabled` | `true` | Whether the detector runs. |
 | `underscore_separates_words` | `true` | `_` separates words, so `terms` and the built-in patterns also match inside `ACME_API_KEY`, `DB_JOHN`, or `host_10.0.0.1`. The [leak check](masking.md#leak-check) follows it. |
 | `cache` | `true` | Reuse detections for text seen before. `true`/`false`, or `{enabled, max_size}` (`max_size` defaults to `10000`). An entry keeps a digest of the text and what was found in it, not the text. |
@@ -786,6 +787,7 @@ The options of the other types:
 | `model` | empty | `presidio`: spaCy model. Empty uses `{language}_core_web_sm`. |
 | `entities` | `[]` | `presidio`: entity types to look for. Empty uses every recognizer. |
 | `score_threshold` | `0.35` | `presidio`: minimum confidence. |
+| `model_path` | empty | `local_ner`: required when enabled. Directory holding the [local model and tokenizer](detection.md#local-name-and-address-detector). |
 | `llm_provider` | `openai` | `llm`: `openai` or `anthropic`. |
 | `llm_model` | empty | `llm`: model name. Empty uses `gpt-4o-mini` or `claude-haiku-4-5`. |
 | `llm_api_key` | empty | `llm`: key for that provider. Empty uses the SDK's own environment variable. |

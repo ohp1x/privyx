@@ -191,6 +191,8 @@
 #     model: ""            # spaCy model; empty: {language}_core_web_sm
 #     entities: []         # empty: every recognizer
 #     score_threshold: 0.35
+#   local_ner:             # privyx[local-ner], see the detection guide for model setup
+#     model_path: ""    # required when enabled, e.g. /path/to/gliner-model
 #   llm:
 #     llm_provider: openai # openai | anthropic
 #     llm_model: ""        # empty: a small default model per provider

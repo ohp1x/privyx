@@ -60,6 +60,7 @@ setup.
 | `sqlite` | aiosqlite | [`vault.type: sqlite`](sessions.md#vault-backends) |
 | `redis` | redis | [`vault.type: redis`](sessions.md#vault-backends) |
 | `presidio` | Presidio, spaCy | the [`presidio` detector](detection.md#presidio) |
+| `local-ner` | ONNX Runtime, Tokenizers, NumPy | the [local name and address detector](detection.md#local-name-and-address-detector) |
 | `providers` | OpenAI and Anthropic SDKs | the [`llm` detector](detection.md#llm-detector) |
 | `faker` | Faker | the [`faker` operator](masking.md#faker) |
 | `crypto` | cryptography | the [`encrypt` operator](masking.md#encrypt) |

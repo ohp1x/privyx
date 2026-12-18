@@ -187,12 +187,13 @@ alone, so `{"password": 123456}` is not.
 | `regex` (default) | The built-in patterns plus your `patterns` and `terms` | Nothing |
 | `regex` with `builtins: false` | Only your `patterns` and `terms` | Nothing |
 | `presidio` | Names, organizations, locations, and more, with NLP | `privyx[presidio]` and a spaCy model |
+| `local_ner` | Person names and postal addresses with local CPU inference | `privyx[local-ner]` and a GLiNER ONNX model |
 | `llm` | Context-dependent PII, by asking a language model | `privyx[providers]` and a provider API key |
 
 A plugin can add more types; see [Plugins](../development/plugins.md).
 
 `patterns`, `terms`, `enable`, and the other pattern settings apply to `regex`
-only. A `presidio` or `llm` detector does not use them, and Privyx
+only. Other detectors do not use them, and Privyx
 refuses them beside its `type`; see
 [Settings per type](configuration.md#settings-per-type).
 
@@ -357,6 +358,75 @@ detectors:
 
 If Presidio or the model is missing, Privyx fails at startup and prints the
 command that installs it.
+
+## Local name and address detector
+
+The `local_ner` detector recognizes `PERSON` and `POSTAL_ADDRESS` from English
+and Indonesian text using GLiNER on the CPU. Install the extra on CPython
+3.12–3.14 where an ONNX Runtime wheel is available. Provision a trusted model
+directory before running Privyx. This example fetches the FP16 export and
+matching tokenizer from the [Apache-2.0 GLiNER PII conversion](https://huggingface.co/filip-w/gliner-multi-pii-onnx/tree/6b33889739246bb5c88f0a0c78960bd1be606d2d).
+
+```bash
+pip install 'privyx[local-ner]'
+model_dir="$PWD/gliner-model"
+mkdir -p "$model_dir"
+revision=6b33889739246bb5c88f0a0c78960bd1be606d2d
+base="https://huggingface.co/filip-w/gliner-multi-pii-onnx/resolve/$revision"
+curl -fL "$base/model_fp16.onnx" -o "$model_dir/model.onnx"
+curl -fL "$base/tokenizer.json" -o "$model_dir/tokenizer.json"
+(
+  cd "$model_dir"
+  sha256sum -c <<'EOF'
+42735064f92d90babc7ef7fc49e8520d985b08047d25843d97e854699b891139  model.onnx
+c5b8041501fcdee792b9b112dd592861f04391a24633a73fd9f05aaaf6e8eff1  tokenizer.json
+EOF
+)
+```
+
+Set `model_path` to that directory. Keep `regex` enabled for structured
+entities such as email and phone. If you use the strict policy, add
+`PERSON` and `POSTAL_ADDRESS` to its `allowed` list to mask those types.
+The detector passes every valid span above 0.5 confidence to the policy,
+including overlapping candidates of the same type. The default policy
+accepts all of them, so the masked range can extend beyond the entity.
+
+```yaml
+detectors:
+  regex: true
+  local_ner:
+    model_path: /path/to/gliner-model
+```
+
+Privyx reads the two local files and disables ONNX Runtime telemetry when
+loading the detector. If your application imports ONNX Runtime first, start
+it with `ORT_DISABLE_TELEMETRY=1` in the environment. Enabling the detector with
+missing or invalid assets prevents startup. If a field exceeds 384 model tokens including the
+label prompt and special tokens, or any part of inspection fails, the proxy
+rejects the request before forwarding it. The model scores spans of up to 12
+words or punctuation tokens. Longer addresses can be missed or masked in part.
+
+An offline round trip with regex and the default policy on 32 synthetic cases
+produced the following results. Each group had seven labeled spans. False
+positives include predictions with an incorrect boundary. Visibility is
+measured independently in the mock upstream request.
+
+| Language | Entity | Exact | False positives | Fully visible | Partly visible |
+|---|---|---:|---:|---:|---:|
+| English | Person | 6 | 1 | 0 | 0 |
+| English | Postal address | 6 | 2 | 0 | 0 |
+| Indonesian | Person | 4 | 3 | 1 | 0 |
+| Indonesian | Postal address | 5 | 1 | 2 | 0 |
+
+Restoration succeeded for all 32 cases. The detector also missed both long
+Indonesian addresses in a separate synthetic set with RT/RW and postal codes.
+It flagged text in two of three English code, log, and feature-name controls
+and left all three Indonesian controls intact.
+In the 32-case corpus, masking also covered 19 characters outside the labels
+in English and 35 in Indonesian. The test took about 0.40 seconds per warm,
+uncached scan at the median on a single x86-64 CPU thread. Peak process memory
+was about 1.3 GiB. Evaluate on representative synthetic inputs before relying
+on the detector for your address formats.
 
 ## LLM detector
 
