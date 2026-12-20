@@ -3540,3 +3540,24 @@ def test_config_path_does_not_interpolate(
 
     assert result.exit_code == 0, result.output
     assert result.output.splitlines() == [str(included), str(config)]
+
+
+def test_run_budget_warning_is_metadata_only_stderr(capsys: pytest.CaptureFixture[str]) -> None:
+    from privyx.app._run import RunOutcome
+    from privyx.cli.commands.run import _show_outcome
+
+    _show_outcome(
+        RunOutcome(
+            code=0,
+            requests=0,
+            unproxied=None,
+            unmasked=False,
+            stopped=None,
+            warnings=(("token", 75, 100),),
+        ),
+        False,
+        command="agent",
+    )
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "Warning: token budget nearly reached (75/100)" in captured.err

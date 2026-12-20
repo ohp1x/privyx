@@ -265,7 +265,11 @@ def _plan_json(
             "source": sources.get("session.strategy", "defaults"),
         },
         "anchor": {"value": plan.anchor, "source": sources.get("anchor.secret", "defaults")},
-        "budget": {"max_turns": budget.max_turns, "max_tokens": budget.max_tokens},
+        "budget": {
+            "max_turns": budget.max_turns,
+            "max_tokens": budget.max_tokens,
+            "warn": budget.warn,
+        },
         "presets": presets,
         "environment": {
             key: {
@@ -323,6 +327,8 @@ def _show_outcome(outcome: RunOutcome, after_exec: bool, *, command: str) -> Non
     # shows something went wrong. No request at all is what help, a tool
     # closed before its first prompt, or a refused model look like too, so
     # that is left to the audit trail.
+    for kind, used, limit in outcome.warnings:
+        click.echo(f"Warning: {kind} budget nearly reached ({used}/{limit})", err=True)
     if counts is not None and (outcome.unmasked or counts["blocked"] or counts["failed"]):
         click.echo(
             lead + f"Warning: {outcome.requests} request(s) from {command} "

@@ -43,6 +43,7 @@ class Budget(Feature):
     class Options(Feature.Options):
         max_turns: int | None = Field(default=None, gt=0)
         max_tokens: int | None = Field(default=None, gt=0)
+        warn: bool = False
         #: The agent profile launched, named in the audit trail and the refusal.
         profile: str = ""
 
@@ -58,6 +59,8 @@ class Budget(Feature):
         self.exceeded: str | None = None
         self._pending: set[str] = set()  # the turns whose replies are still to come
         self._events: EventBus | None = None
+        self.warnings: list[tuple[str, int, int]] = []
+        self._warned: set[str] = set()
 
     async def open(self, services: Services) -> None:
         self._events = services.events
@@ -78,6 +81,7 @@ class Budget(Feature):
                 f"{self.options.profile!r}); start a new `privyx run` to continue",
             )
         self.turns += 1
+        self._warn("turn", self.turns, self.options.max_turns)
         self._pending.add(event.request_id)
         if self.options.max_tokens is not None:
             event.dialect.ask_usage(event.body)
@@ -87,8 +91,10 @@ class Budget(Feature):
         if event.request_id not in self._pending:
             return
         self._pending.discard(event.request_id)
+        self._warn("turn", self.turns, self.options.max_turns)
         if event.usage:
             self.tokens += sum(event.usage.values())
+            self._warn("token", self.tokens, self.options.max_tokens)
         elif 200 <= event.status < 300 and not event.aborted:
             self.unmeasured = True  # the next turn is refused
 
@@ -97,10 +103,18 @@ class Budget(Feature):
         if event.request_id in self._pending:
             self._pending.discard(event.request_id)
             self.tokens += sum((event.usage or {}).values())
+            self._warn("token", self.tokens, self.options.max_tokens)
 
     @listen(RequestEnded)
     def forget(self, event: RequestEnded) -> None:
         self._pending.discard(event.request_id)
+
+    def _warn(self, kind: str, used: int, limit: int | None) -> None:
+        if not self.options.warn or limit is None or kind in self._warned:
+            return
+        if used < limit and used * 4 >= limit * 3:
+            self._warned.add(kind)
+            self.warnings.append((kind, used, limit))
 
     def _reached(self) -> tuple[str, str] | None:
         """The limit reached, as its audit name and a sentence, or ``None``."""

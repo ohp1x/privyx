@@ -269,6 +269,19 @@
           ],
           "default": null,
           "title": "Max Tokens"
+        },
+        "warn": {
+          "title": "Warn",
+          "anyOf": [
+            {
+              "default": false,
+              "type": "boolean"
+            },
+            {
+              "type": "string",
+              "pattern": "\\$\\{"
+            }
+          ]
         }
       },
       "title": "BudgetConfig",
@@ -2186,6 +2199,19 @@
           ],
           "default": null,
           "title": "Max Tokens"
+        },
+        "warn": {
+          "title": "Warn",
+          "anyOf": [
+            {
+              "default": false,
+              "type": "boolean"
+            },
+            {
+              "type": "string",
+              "pattern": "\\$\\{"
+            }
+          ]
         },
         "profile": {
           "default": "",

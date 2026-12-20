@@ -278,6 +278,7 @@ class RunOutcome:
     unmasked: bool
     #: Why the budget stopped the agent, after how many turns and tokens.
     stopped: tuple[str, int, int] | None
+    warnings: tuple[tuple[str, int, int], ...]
 
 
 async def run_agent(
@@ -375,6 +376,7 @@ async def run_agent(
                     stopped=(stopped.exceeded, stopped.turns, stopped.tokens)
                     if stopped is not None and stopped.exceeded
                     else None,
+                    warnings=tuple(stopped.warnings) if stopped is not None else (),
                 )
             finally:
                 server.should_exit = True

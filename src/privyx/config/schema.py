@@ -432,6 +432,7 @@ class BudgetConfig(BaseModel):
 
     max_turns: int | None = Field(default=None, gt=0)
     max_tokens: int | None = Field(default=None, gt=0)
+    warn: bool = False
 
 
 def env_names(values: list[str]) -> list[str]:

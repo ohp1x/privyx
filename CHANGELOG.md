@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- **CLI:** opt in to metadata-only warnings before a `privyx run` budget limit is reached
 - **Python API:** use OpenAI Responses and Anthropic Messages SDK clients in process with request masking and response restoration
 
 ## [0.4.6] - 2026-12-20

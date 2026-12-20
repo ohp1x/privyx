@@ -207,7 +207,7 @@ is the `regex` detector.
 | `anchor` | `hmac` | `secret` |
 | `provider`, `providers.<name>` | every built-in type | `base_url`, `api_key`, `headers`, `forward_client_auth`, `path_mapping`, `timeout`, `connect_timeout`, `max_connections` |
 | `features` | `audit` | `path`, `prices`, `conversation_ref`, `key` |
-| | `budget` | `max_turns`, `max_tokens`, `profile` |
+| | `budget` | `max_turns`, `max_tokens`, `warn`, `profile` |
 | | `metrics`, `tracing`, `directive`, `cache_control` | none |
 
 `cache` and `underscore_separates_words` apply to every detector type, and
@@ -345,7 +345,7 @@ privyx run claude-work
 | `args` | `[]` | Default argument list, followed by the user's CLI arguments after `--`. Lists replace inherited/configured lists; `[]` clears inherited defaults. Passed without a shell; `${VAR}` config references resolve only for the selected profile. |
 | `env` | `{}` | Destination environment variable name → string value; quote YAML booleans/numbers. Config references resolve only for the selected profile. Merged by name over the shell environment; values are masked in previews and config dumps. |
 | `env_from` | `{}` | Destination environment variable name → source variable name in the parent shell. Resolve only for the selected launch; a missing source fails before any resource opens. An existing empty source value is allowed. Values are never expanded from profile `env`. |
-| `budget` | `{}` | Limits on one launch: `max_turns` (model requests) and `max_tokens` (tokens the upstream reports, input and output). Unset means no limit. See [Budget](#budget). |
+| `budget` | `{}` | Limits on one launch: `max_turns` (model requests) and `max_tokens` (tokens the upstream reports, input and output). Unset means no limit. `warn` opts in to a metadata-only warning at 75% of a limit on stderr. See [Budget](#budget). |
 | `presets` | `[]` | Names of [presets](#presets) to apply, left to right, below this profile's `privyx` settings. A list like `args`: a child's list replaces its parent's, and `[]` clears it. |
 | `privyx` | `{}` | Privyx settings for this profile only, such as `detector` or `operator`. Checked like a config file. See [Settings per profile](#settings-per-profile). |
 
@@ -416,6 +416,7 @@ agents:
     budget:
       max_turns: 200          # model requests
       max_tokens: 5000000     # input + output, cached included, as the upstream reports them
+      warn: true              # metadata-only warning at 75% of a limit on stderr
 ```
 
 A turn is one request on a masked chat route; token counting requests are not
@@ -858,6 +859,7 @@ the feature beside it. A plugin can add features, written the same way.
 | `audit`: `conversation_ref` | `false` | Add `conversation_ref` to each `proxy.request` of Claude Code or Codex: a keyed hash of the conversation the agent says the request belongs to, never its own ID. See [Finding a conversation](../observability/audit-events.md#finding-a-conversation). |
 | `audit`: `key` | `auto` | The key of `conversation_ref`. `auto` keeps one in a file beside the trail, `audit.log.key`, created with mode `0600` and made owner-only again when found open to others; or a secret reference such as `keychain://privyx/audit`. |
 | `budget.max_turns`, `budget.max_tokens` | unset | The limits. Unset means no limit. |
+| `budget.warn` | `false` | Opt in to one metadata-only warning at 75% of each limit on stderr. |
 | `budget.profile` | empty | The agent profile launched, named in the audit trail and in the refusal. |
 
 ```yaml
