@@ -387,12 +387,10 @@ async def test_concurrent_requests_use_independent_sessions(app: Privyx) -> None
 @pytest.mark.parametrize(
     ("kind", "endpoint"),
     [
-        ("anthropic", ENDPOINT),
-        ("generic", "https://upstream.invalid/v1"),
-        ("openai", "https://upstream.invalid/v1/responses"),
+        ("google", "https://upstream.invalid/v1"),
     ],
 )
-async def test_provider_must_target_chat_completions(kind: str, endpoint: str) -> None:
+async def test_provider_must_be_supported(kind: str, endpoint: str) -> None:
     app = Privyx(provider={"type": kind, "base_url": endpoint})
     async with (
         asyncio.timeout(10),
@@ -400,10 +398,82 @@ async def test_provider_must_target_chat_completions(kind: str, endpoint: str) -
             transport=httpx.MockTransport(lambda _: pytest.fail("Upstream called during setup"))
         ) as borrowed,
     ):
-        with pytest.raises(ConfigError, match="Chat Completions|openai and generic"):
+        with pytest.raises(ConfigError, match="openai, anthropic, and generic"):
             async with app.chat_transport(upstream_client=borrowed):
                 pytest.fail("An unsupported provider opened")
         assert not borrowed.is_closed
+
+
+@pytest.mark.parametrize(
+    ("kind", "path", "request_body", "reply_body"),
+    [
+        (
+            "openai",
+            "/v1/responses",
+            {"model": "mock", "input": EMAIL},
+            {"output": [{"type": "message", "content": [{"type": "output_text", "text": EMAIL}]}]},
+        ),
+        (
+            "anthropic",
+            "/v1/messages",
+            {"model": "mock", "max_tokens": 20, "messages": [{"role": "user", "content": EMAIL}]},
+            {"content": [{"type": "text", "text": EMAIL}]},
+        ),
+    ],
+)
+async def test_sdk_dialects_restore_structured_replies(
+    kind: str, path: str, request_body: dict[str, Any], reply_body: dict[str, Any]
+) -> None:
+    seen: list[httpx.Request] = []
+
+    def upstream(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        assert request.url.path == path
+        assert EMAIL.encode() not in request.content
+        return httpx.Response(200, json=reply_body)
+
+    app = Privyx(provider={"type": kind, "base_url": "https://upstream.invalid/v1/chat/completions"})
+    async with (
+        httpx.AsyncClient(transport=httpx.MockTransport(upstream)) as borrowed,
+        app.chat_transport(upstream_client=borrowed) as transport,
+        httpx.AsyncClient(transport=transport) as client,
+    ):
+        response = await client.post(f"https://privyx.invalid{path}", json=request_body)
+        assert response.status_code == 200
+        assert EMAIL in response.text
+    assert len(seen) == 1
+
+
+async def test_responses_stream_restores_split_placeholder() -> None:
+    def upstream(request: httpx.Request) -> httpx.Response:
+        assert EMAIL.encode() not in request.content
+        masked = json.loads(request.content)["input"]
+        events = [
+            {"type": "response.output_text.delta", "delta": masked[: len(masked) // 2]},
+            {"type": "response.output_text.delta", "delta": masked[len(masked) // 2 :]},
+        ]
+        return httpx.Response(
+            200,
+            headers={"content-type": "text/event-stream"},
+            stream=httpx.ByteStream(
+                b"".join(
+                    f"event: {e['type']}\ndata: {json.dumps(e)}\n\n".encode()
+                    for e in events
+                )
+            ),
+        )
+
+    app = Privyx(provider={"type": "openai", "base_url": "https://upstream.invalid/v1"})
+    async with (
+        httpx.AsyncClient(transport=httpx.MockTransport(upstream)) as borrowed,
+        app.chat_transport(upstream_client=borrowed) as transport,
+        httpx.AsyncClient(transport=transport) as client,
+    ):
+        async with client.stream(
+            "POST", "https://privyx.invalid/v1/responses", json={"model": "m", "input": EMAIL}
+        ) as response:
+            body = "".join([line async for line in response.aiter_lines()])
+        assert EMAIL in body
 
 
 async def test_setup_failure_closes_provider_and_engine(

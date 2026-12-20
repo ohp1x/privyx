@@ -15,6 +15,8 @@ BASE = "https://api.example.com"
         # Chat and every other path post to the configured endpoint.
         (f"{BASE}/v1/chat/completions", "/v1/chat/completions", f"{BASE}/v1/chat/completions"),
         (f"{BASE}/v1/chat/completions", "/v1/messages/count_tokens", f"{BASE}/v1/chat/completions"),
+        (f"{BASE}/v1/chat/completions", "/v1/messages", f"{BASE}/v1/chat/completions"),
+        (f"{BASE}/v1/chat/completions", "/v1/responses", f"{BASE}/v1/chat/completions"),
         (f"{BASE}/v1/embeddings", "/v1/chat/completions", f"{BASE}/v1/embeddings"),
         (f"{BASE}/v1", "/v1/chat/completions", f"{BASE}/v1"),
         # Embeddings and legacy completions go beside it.

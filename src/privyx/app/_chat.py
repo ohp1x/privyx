@@ -1,18 +1,21 @@
-"""HTTPX adapter for in-process Chat Completions."""
+"""HTTPX adapter for in-process SDK dialects."""
 
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import httpx
 
 from privyx.core import Exchange
 
 if TYPE_CHECKING:
+    from privyx.providers import Provider
     from privyx.proxy import Pipeline
 
 CHAT_PATH = "/v1/chat/completions"
+RESPONSES_PATH = "/v1/responses"
+MESSAGES_PATH = "/v1/messages"
 
 
 class _ByteStream(httpx.AsyncByteStream):
@@ -33,8 +36,9 @@ class _ByteStream(httpx.AsyncByteStream):
 class _ChatTransport(httpx.AsyncBaseTransport):
     """Send Chat Completions through Privyx in memory."""
 
-    def __init__(self, pipeline: Pipeline) -> None:
+    def __init__(self, pipeline: Pipeline, routes: frozenset[str]) -> None:
         self._pipeline = pipeline
+        self._routes = routes
         self._closed = False
 
     async def aclose(self) -> None:
@@ -43,7 +47,8 @@ class _ChatTransport(httpx.AsyncBaseTransport):
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
         if self._closed:
             raise RuntimeError("The Privyx chat transport is closed")
-        if request.url.raw_path.partition(b"?")[0] != CHAT_PATH.encode():
+        path = request.url.raw_path.partition(b"?")[0].decode()
+        if path not in self._routes:
             return httpx.Response(404, json={"error": {"message": "Unsupported path"}})
         if request.method != "POST":
             return httpx.Response(
@@ -55,7 +60,7 @@ class _ChatTransport(httpx.AsyncBaseTransport):
         reply = await self._pipeline.handle(
             Exchange(
                 method=request.method,
-                path=CHAT_PATH,
+                path=path,
                 headers=headers,
                 body=await request.aread(),
             )
@@ -68,3 +73,17 @@ class _ChatTransport(httpx.AsyncBaseTransport):
                 reply.status_code, headers=headers, stream=_ByteStream(reply.stream)
             )
         return httpx.Response(reply.status_code, headers=headers, content=reply.body)
+
+
+class _DialectProvider:
+    """Keep gateway URL selection local to the SDK transport."""
+
+    def __init__(self, provider: Provider, urls: dict[str, str]) -> None:
+        self._provider = provider
+        self._urls = urls
+
+    def url(self, path: str, *, stream: bool) -> str:
+        return self._urls.get(path, self._provider.url(path, stream=stream))
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._provider, name)

@@ -33,7 +33,7 @@ in code. Serve it, or take only the engine or a service for your program.
 | `app.serve()` | Serves the proxy until stopped, as `privyx proxy` does, with the routes and listeners. |
 | `app.asgi()` | The same app for another ASGI server: `uvicorn --factory acme.app:make_app`, where `make_app` returns `Privyx(...).asgi()`. A parent app that mounts it must run its lifespan. |
 | `app.engine()` | An async context manager that yields the privacy engine with the components added. Contexts open at once share it, and the last to leave closes it. See [Python library](python-library.md) for its calls. |
-| `app.chat_transport(upstream_client=None)` | An async context manager that yields an HTTPX transport for in-process Chat Completions. See [SDK setup and lifecycle](../tutorials/sdk-app.md#without-a-listening-socket). |
+| `app.chat_transport(upstream_client=None)` | An async context manager that yields an HTTPX transport for in-process OpenAI Chat Completions, OpenAI Responses, or Anthropic Messages. See [SDK setup and lifecycle](../tutorials/sdk-app.md#without-a-listening-socket). |
 
 Components added with `app.add` sit beside those from `plugins.paths` and
 `plugins.modules`; two with the same name in one kind stop startup. Each

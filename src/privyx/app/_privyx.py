@@ -60,6 +60,7 @@ if TYPE_CHECKING:
     from privyx.config import Loaded
     from privyx.config.schema import Settings
     from privyx.engine import PrivacyEngine
+    from privyx.providers import Provider
 
 #: The packages of the kinds Privyx builds, each with a ``setup(app)`` that
 #: registers its built-ins.
@@ -426,8 +427,14 @@ class Privyx:
         import httpx
 
         from privyx.app._build import _services, build_provider
-        from privyx.app._chat import CHAT_PATH, _ChatTransport
-        from privyx.providers import GenericProvider, OpenAIProvider
+        from privyx.app._chat import (
+            CHAT_PATH,
+            MESSAGES_PATH,
+            RESPONSES_PATH,
+            _ChatTransport,
+            _DialectProvider,
+        )
+        from privyx.providers import AnthropicProvider, GenericProvider, OpenAIProvider
         from privyx.proxy import Pipeline
         from privyx.proxy._cleanup import run_isolated
         from privyx.token import FormatCodec
@@ -437,19 +444,32 @@ class Privyx:
             raise ConfigError("chat_transport needs a configured Chat Completions provider")
 
         provider = build_provider(settings, self)
-        if type(provider) not in (GenericProvider, OpenAIProvider):
-            raise ConfigError("chat_transport supports the openai and generic providers")
+        if type(provider) not in (AnthropicProvider, GenericProvider, OpenAIProvider):
+            raise ConfigError(
+                "chat_transport supports the openai, anthropic, and generic providers"
+            )
+        if type(provider) is AnthropicProvider:
+            routes = frozenset({MESSAGES_PATH})
+        elif type(provider) is OpenAIProvider:
+            routes = frozenset({CHAT_PATH, RESPONSES_PATH})
+        else:
+            routes = frozenset({CHAT_PATH})
+        def sdk_url(path: str) -> httpx.URL:
+            url = httpx.URL(provider.url(path, stream=False))
+            target = path.strip("/").removeprefix("v1/")
+            if path != CHAT_PATH and not url.path.rstrip("/").endswith(f"/{target}"):
+                prefix = url.path.rstrip("/")
+                if prefix.endswith("/chat/completions"):
+                    prefix = prefix.removesuffix("/chat/completions")
+                url = url.copy_with(path=f"{prefix}/{target}")
+            return url
+
         try:
-            url = httpx.URL(provider.url(CHAT_PATH, stream=False))
+            urls = [sdk_url(path) for path in routes]
         except httpx.InvalidURL:
-            raise ConfigError("chat_transport needs a valid Chat Completions URL") from None
-        path = url.raw_path.partition(b"?")[0]
-        if (
-            url.scheme not in ("http", "https")
-            or not url.host
-            or not path.endswith(b"/chat/completions")
-        ):
-            raise ConfigError("chat_transport needs a full HTTP(S) Chat Completions endpoint")
+            raise ConfigError("chat_transport needs a valid SDK endpoint") from None
+        if any(url.scheme not in ("http", "https") or not url.host for url in urls):
+            raise ConfigError("chat_transport needs a full HTTP(S) SDK endpoint")
 
         stack = AsyncExitStack()
         try:
@@ -461,9 +481,21 @@ class Privyx:
             upstream = settings.provider
             pipeline = Pipeline(
                 engine,
-                provider,
+                cast(
+                    "Provider",
+                    _DialectProvider(provider, {path: str(sdk_url(path)) for path in routes}),
+                ),
                 gateway=True,
-                routes={CHAT_PATH: "openai"},
+                routes={
+                    path: (
+                        "anthropic"
+                        if path == MESSAGES_PATH
+                        else "responses"
+                        if path == RESPONSES_PATH
+                        else "openai"
+                    )
+                    for path in routes
+                },
                 client=upstream_client,
                 timeout=upstream.timeout,
                 connect_timeout=upstream.connect_timeout,
@@ -472,7 +504,7 @@ class Privyx:
                 shield_upstream_close=True,
             )
             stack.push_async_callback(pipeline.close)
-            yield await stack.enter_async_context(_ChatTransport(pipeline))
+            yield await stack.enter_async_context(_ChatTransport(pipeline, routes))
         except BaseException:
             # A second cancellation during teardown must not replace the original failure.
             with suppress(asyncio.CancelledError):
