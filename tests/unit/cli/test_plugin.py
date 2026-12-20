@@ -129,3 +129,38 @@ def test_new_detector_preserves_an_existing_file(
     assert refused.exit_code != 0
     assert "already exists" in refused.stderr
     assert file.read_text(encoding="utf-8") == "keep this file\n"
+
+NEW_PROVIDER = ["plugin", "new", "provider", "--name"]
+
+
+def test_new_provider_generates_importable_project_and_suite(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    result = CliRunner().invoke(cli, [*NEW_PROVIDER, "acme_provider"])
+    assert result.exit_code == 0, result.output
+    project = tmp_path / "acme_provider"
+    assert {path.name for path in project.iterdir()} == {
+        "provider.py",
+        "privyx.yaml",
+        "test_provider.py",
+    }
+    tested = subprocess.run(
+        [sys.executable, "-m", "pytest", "-q", "test_provider.py"],
+        cwd=project,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert tested.returncode == 0, tested.stdout + tested.stderr
+
+
+@pytest.mark.parametrize("name", ["generic", "openai", "Acme", "../outside"])
+def test_new_provider_refuses_builtin_and_invalid_names(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    refused = CliRunner().invoke(cli, [*NEW_PROVIDER, name])
+    assert refused.exit_code != 0
+    assert list(tmp_path.iterdir()) == []

@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- **CLI:** generate a minimal provider plugin project with an offline conformance test
 - **Python API:** open an async SDK client in process with an opt-in context manager
 - **CLI:** opt in to metadata-only warnings before a `privyx run` budget limit is reached
 - **Python API:** use OpenAI Responses and Anthropic Messages SDK clients in process with request masking and response restoration
