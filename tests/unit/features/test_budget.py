@@ -330,3 +330,63 @@ async def test_a_turn_another_listener_refuses_stays_pending_no_longer() -> None
 
     assert (await _send(proxy, "/v1/messages"))[0] == 403
     assert budget._pending == set()
+
+
+async def test_opt_in_budget_warning_is_once_and_safe() -> None:
+    proxy, budget, _ = await _proxy(
+        _reply(b'{"usage": {"input_tokens": 1, "output_tokens": 3}}', "application/json"),
+        max_turns=4,
+        max_tokens=10,
+        warn=True,
+    )
+    await _send(proxy, "/v1/messages")
+    await _send(proxy, "/v1/messages")
+    await _send(proxy, "/v1/messages")
+    await _send(proxy, "/v1/messages")
+    assert budget.warnings == [("token", 8, 10), ("turn", 3, 4)]
+    assert budget.tokens == 12
+
+
+async def test_budget_warning_is_disabled_by_default() -> None:
+    proxy, budget, _ = await _proxy(
+        _reply(b'{"usage": {"input_tokens": 1, "output_tokens": 3}}', "application/json"),
+        max_tokens=5,
+    )
+    await _send(proxy, "/v1/messages")
+    assert budget.warnings == []
+
+
+async def test_opt_in_warning_counts_usage_from_failed_stream() -> None:
+    proxy, budget, _ = await _proxy(_breaking(ANTHROPIC_SSE), max_tokens=150, warn=True)
+    with pytest.raises(httpx.ReadError):
+        await _send(proxy, "/v1/messages", {"stream": True})
+    assert budget.tokens == 125
+    assert budget.warnings == [("token", 125, 150)]
+
+
+async def test_opt_in_warning_is_once_for_parallel_requests() -> None:
+    proxy, budget, _ = await _proxy(
+        _reply(b'{"usage": {"input_tokens": 40, "output_tokens": 40}}', "application/json"),
+        max_tokens=100,
+        warn=True,
+    )
+    await asyncio.gather(*(_send(proxy, "/v1/messages") for _ in range(2)))
+    assert budget.tokens == 160
+    assert budget.warnings == [("token", 80, 100)]
+
+
+async def test_missing_usage_does_not_emit_token_warning() -> None:
+    proxy, budget, _ = await _proxy(
+        _reply(b'{"choices": []}', "application/json"), max_tokens=100, warn=True
+    )
+    await _send(proxy, "/v1/chat/completions")
+    assert budget.unmeasured
+    assert budget.warnings == []
+
+
+async def test_aborted_stream_usage_emits_one_warning() -> None:
+    proxy, budget, _ = await _proxy(
+        _reply(ANTHROPIC_SSE, "text/event-stream"), max_tokens=150, warn=True
+    )
+    await _send(proxy, "/v1/messages", {"stream": True}, read=False)
+    assert budget.warnings == [("token", 125, 150)]

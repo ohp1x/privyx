@@ -36,6 +36,7 @@ agents:
             ORGANIZATION: [acme]
     budget:
       max_turns: 200
+      warn: true          # metadata-only warning at 75% of a limit on stderr
 
   # A wrapper script around Aider keeps following OPENAI_API_BASE, as aider
   # does.  A tool of your own names the variable that holds its endpoint, an

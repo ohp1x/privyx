@@ -47,7 +47,7 @@
 # and grok.  Override them field by field, add your own with `extends`, or add
 # a variant named base:variant (claude:work inherits claude).  Each profile
 # can set command, type, provider, upstream, env_vars, base_path, extends,
-# args, env, env_from, budget (max_turns, max_tokens), presets (names from
+# args, env, env_from, budget (max_turns, max_tokens, warn), presets (names from
 # presets below), privyx (settings for that profile only), and the options of
 # its type: env takes endpoint_env.  Without type, a profile has the one it
 # extends, else the one named like it or its command, else env.  See
@@ -262,6 +262,7 @@
 #   budget:
 #     max_turns: null
 #     max_tokens: null
+#     warn: false          # metadata-only warning at 75% of a limit on stderr
 #     profile: ""          # the profile named in the audit trail and the refusal
 
 # --- Plugins ---
