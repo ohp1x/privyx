@@ -433,7 +433,9 @@ OpenAI-compatible service. For a custom upstream, set `provider.base_url` to
 the full HTTP(S) endpoint ending in `/chat/completions`. Set its credentials
 in the provider configuration. The SDK URL and key above are local placeholders.
 
-The transport accepts only `POST /v1/chat/completions` and uses a fresh
+The transport accepts `POST /v1/chat/completions` for OpenAI-compatible
+providers, `POST /v1/responses` for the OpenAI provider, and `POST /v1/messages`
+for the Anthropic provider. It uses a fresh
 masking session for each request, including concurrent requests. It uses
 the configured engine and provider in gateway mode. Server routes, middleware,
 and features such as the proxy audit log are outside this lifecycle.

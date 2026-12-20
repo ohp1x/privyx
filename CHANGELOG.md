@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- **Python API:** use OpenAI Responses and Anthropic Messages SDK clients in process with request masking and response restoration
+
 ## [0.4.6] - 2026-12-20
 
 ### Added
