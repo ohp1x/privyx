@@ -397,7 +397,7 @@ owns the Privyx engine, pipeline, and upstream HTTP client.
 uv run --extra providers python examples/async_openai.py --no-server
 ```
 
-Use `Privyx.chat_transport()` with an async SDK that accepts an HTTPX
+Use `Privyx.sdk_client()` with an async SDK that accepts an HTTPX
 client. Install `privyx[providers]` for the OpenAI SDK, or use the SDK
 dependency already installed by your application.
 
@@ -409,19 +409,15 @@ provider: openai
 ```
 
 ```python
-import httpx
 from openai import AsyncOpenAI
 from privyx import Privyx
 
 
 async def ask(prompt: str, model: str) -> str | None:
     app = Privyx("privyx.yaml")
-    async with app.chat_transport() as transport:
-        async with AsyncOpenAI(
-            base_url="https://privyx.invalid/v1",
-            api_key="unused",
-            http_client=httpx.AsyncClient(transport=transport),
-        ) as client:
+    async with app.sdk_client(
+        AsyncOpenAI, base_url="https://privyx.invalid/v1", api_key="unused"
+    ) as client:
             reply = await client.chat.completions.create(
                 model=model, messages=[{"role": "user", "content": prompt}]
             )
@@ -444,7 +440,7 @@ and features such as the proxy audit log are outside this lifecycle.
   the SDK client. Use `async with stream` so a cancellation also closes the
   upstream response and ends the masking session.
 - Close the SDK client inside the transport context. On exit, Privyx closes
-  the pipeline, its upstream HTTP client, the provider, and its engine context.
+  the pipeline, its SDK HTTP client, the provider, and its engine context.
 - Pass `upstream_client=client` to lend Privyx an HTTPX client, as the runnable
   mock example does. Keep that client open through the transport context and
   close it yourself after its last use.

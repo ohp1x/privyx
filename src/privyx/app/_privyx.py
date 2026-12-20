@@ -513,6 +513,40 @@ class Privyx:
         else:
             await run_isolated(stack.aclose())
 
+    @asynccontextmanager
+    async def sdk_client(
+        self, client_type: Callable[..., Any], *, upstream_client: httpx.AsyncClient | None = None,
+        **options: Any,
+    ) -> AsyncIterator[Any]:
+        """Open an async SDK client backed by the in-process Privyx transport.
+
+        ``client_type`` must accept HTTPX's ``http_client`` option, as the
+        official async OpenAI and Anthropic clients do. A supplied upstream
+        client remains caller-owned.
+        """
+        import httpx
+
+        async with AsyncExitStack() as stack:
+            transport = await stack.enter_async_context(
+                self.chat_transport(upstream_client=upstream_client)
+            )
+            sdk_http = await stack.enter_async_context(
+                httpx.AsyncClient(transport=transport, trust_env=False)
+            )
+            options["http_client"] = sdk_http
+            client = client_type(**options)
+            if hasattr(client, "__aenter__"):
+                client = await stack.enter_async_context(client)
+            try:
+                yield client
+            finally:
+                if not hasattr(client, "__aenter__"):
+                    close = getattr(client, "close", None)
+                    if close is not None:
+                        result = close()
+                        if hasattr(result, "__await__"):
+                            await result
+
     def _engine_lock(self) -> asyncio.Lock:
         """The lock of the running event loop: a ``Privyx`` may outlive a loop."""
         loop = asyncio.get_running_loop()

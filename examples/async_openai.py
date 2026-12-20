@@ -185,18 +185,13 @@ async def sdk_client_in_memory(
                 upstream_client = await stack.enter_async_context(
                     httpx.AsyncClient(transport=httpx.MockTransport(upstream), trust_env=False)
                 )
-            transport = await stack.enter_async_context(
-                px.chat_transport(upstream_client=upstream_client)
-            )
-            sdk_http = await stack.enter_async_context(
-                httpx.AsyncClient(transport=transport, trust_env=False)
-            )
-            async with AsyncOpenAI(
+            async with px.sdk_client(
+                AsyncOpenAI,
                 base_url="http://privyx.invalid/v1",
                 api_key=MOCK_KEY,
-                http_client=sdk_http,
                 timeout=10,
                 max_retries=0,
+                upstream_client=upstream_client,
             ) as client:
                 yield client
 
