@@ -103,6 +103,54 @@ def new_detector(name: str) -> None:
     click.echo(f"Created detector plugin in {destination}/")
 
 
+@new.command("provider")
+@click.option(
+    "--name",
+    required=True,
+    help="Name for the provider and its directory, using lowercase words joined by underscores.",
+)
+def new_provider(name: str) -> None:
+    """Create a provider plugin, a sample config, and a runnable test."""
+    from privyx.app import Privyx
+    from privyx.providers import Provider
+
+    if re.fullmatch(r"[a-z][a-z0-9]*(?:_[a-z0-9]+)*", name) is None:
+        raise click.BadParameter(
+            "must start with a lowercase ASCII letter and use only lowercase ASCII letters "
+            "and digits, with single underscores as separators",
+            param_hint="--name",
+        )
+    if Privyx().registry(Provider).is_builtin(name):
+        raise click.BadParameter(f"{name!r} is a built-in provider", param_hint="--name")
+
+    destination = Path(name)
+    files = {
+        "provider.py": _PROVIDER.substitute(name=name),
+        "privyx.yaml": f"plugins:\n  paths: [./provider.py]\n\nprovider:\n  type: {name}\n",
+        "test_provider.py": _PROVIDER_TEST,
+    }
+    try:
+        destination.mkdir()
+    except FileExistsError as exc:
+        raise click.ClickException(f"{destination} already exists") from exc
+    except OSError as exc:
+        raise click.ClickException(f"could not create {destination}: {exc.strerror}") from exc
+
+    try:
+        with ExitStack() as cleanup:
+            cleanup.callback(destination.rmdir)
+            for filename, content in files.items():
+                path = destination / filename
+                with path.open("x", encoding="utf-8") as file:
+                    cleanup.callback(path.unlink)
+                    file.write(content)
+            cleanup.pop_all()
+    except OSError as exc:
+        raise click.ClickException(f"could not write {destination}: {exc}") from exc
+
+    click.echo(f"Created provider plugin in {destination}/")
+
+
 _DETECTOR = Template(r"""import re
 
 from privyx import Privyx
@@ -139,4 +187,28 @@ class TestSampleDetector(DetectorSuite):
 
     def test_incomplete_id_is_ignored(self) -> None:
         assert not self.create().detect_sync("Order DEMO-123", Context()).spans
+"""
+
+
+_PROVIDER = Template(r"""from privyx import Privyx
+from privyx.providers import GenericProvider
+
+
+class SampleProvider(GenericProvider):
+    name = "$name"
+    default_url = "https://provider.example.com/v1"
+
+
+def setup(app: Privyx) -> None:
+    app.add(SampleProvider)
+""")
+
+_PROVIDER_TEST = """from provider import SampleProvider
+
+from privyx.testing import ProviderSuite
+
+
+class TestSampleProvider(ProviderSuite):
+    component = SampleProvider
+    options = {"api_key": "test-key"}
 """

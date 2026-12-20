@@ -1233,6 +1233,7 @@ the key, the command says so and that its value is used.
 ```bash
 privyx plugin list [--json]
 privyx plugin new detector --name NAME
+privyx plugin new provider --name NAME
 ```
 
 `list` prints the plugins the config loads (`plugins.paths` and `plugins.modules`),
@@ -1257,3 +1258,5 @@ digits. Single underscores can separate groups of letters and digits, as in
 `acme_id`. Built-in detector names and existing destinations are refused.
 To run the generated example, see the
 [detector plugin tutorial](../tutorials/detector-plugin.md#start-with-a-scaffold).
+
+`new provider` creates a directory named `NAME` with `provider.py`, `privyx.yaml`, and `test_provider.py`. The generated provider uses `ProviderSuite` for an offline test and leaves your active config untouched. The same lowercase name rules and destination checks apply, and built-in provider names are refused.

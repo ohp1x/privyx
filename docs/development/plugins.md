@@ -144,6 +144,17 @@ not break a project that sets `vault: {type: sqlite}`.
 With a config that loads the plugin, `privyx config schema` adds its options
 to the [editor schema](../guide/configuration.md#editor-support).
 
+## Starter projects
+
+Create a provider plugin directory with an importable `setup(app)`, an example configuration, and an offline conformance test:
+
+```console
+$ privyx plugin new provider --name acme
+Created provider plugin in acme/
+```
+
+The generated project uses `ProviderSuite` and does not load a plugin, change your configuration, or install packages. Run its test from the generated directory with `pytest -q test_provider.py`.
+
 ## Enabling
 
 List a directory or a single `.py` file under `plugins.paths`. Each directory
