@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import json
+import os
 import re
+import shutil
 import sys
+import tempfile
 from contextlib import ExitStack
 from pathlib import Path
 from string import Template
@@ -151,6 +154,47 @@ def new_provider(name: str) -> None:
     click.echo(f"Created provider plugin in {destination}/")
 
 
+@new.command("policy")
+@click.option(
+    "--name",
+    required=True,
+    help="Name for the policy and its directory, using lowercase words joined by underscores.",
+)
+def new_policy(name: str) -> None:
+    """Create a policy plugin, a sample config, and a runnable test."""
+    from privyx.app import Privyx
+    from privyx.policies import Policy
+
+    if re.fullmatch(r"[a-z][a-z0-9]*(?:_[a-z0-9]+)*", name) is None:
+        raise click.BadParameter(
+            "must start with a lowercase ASCII letter and use only lowercase ASCII letters "
+            "and digits, with single underscores as separators",
+            param_hint="--name",
+        )
+    if Privyx().registry(Policy).is_builtin(name):
+        raise click.BadParameter(f"{name!r} is a built-in policy", param_hint="--name")
+
+    destination = Path(name)
+    if destination.exists() or destination.is_symlink():
+        raise click.ClickException(f"{destination} already exists")
+    files = {
+        "policy.py": _POLICY.substitute(name=name),
+        "privyx.yaml": (
+            f"plugins:\n  paths: [./policy.py]\n\npolicy:\n  type: {name}\n  excluded: []\n"
+        ),
+        "test_policy.py": _POLICY_TEST,
+    }
+    temporary = Path(tempfile.mkdtemp(prefix=f".{name}-", dir=destination.parent))
+    try:
+        for filename, content in files.items():
+            (temporary / filename).write_text(content, encoding="utf-8")
+        os.rename(temporary, destination)
+    except OSError as exc:
+        shutil.rmtree(temporary, ignore_errors=True)
+        raise click.ClickException(f"could not write {destination}: {exc}") from exc
+    click.echo(f"Created policy plugin in {destination}/")
+
+
 _DETECTOR = Template(r"""import re
 
 from privyx import Privyx
@@ -211,4 +255,38 @@ from privyx.testing import ProviderSuite
 class TestSampleProvider(ProviderSuite):
     component = SampleProvider
     options = {"api_key": "test-key"}
+"""
+
+_POLICY = Template(r"""from privyx import Privyx
+from privyx.core import Context, Detection
+from privyx.policies import Policy
+
+
+class SamplePolicy(Policy):
+    name = "$name"
+
+    class Options(Policy.Options):
+        excluded: list[str] = []
+
+    options: Options
+
+    def decide_sync(self, detection: Detection, context: Context) -> Detection:
+        return Detection(
+            [span for span in detection.spans if span.entity_type not in self.options.excluded],
+            detection.cacheable,
+        )
+
+
+def setup(app: Privyx) -> None:
+    app.add(SamplePolicy)
+""")
+
+_POLICY_TEST = """from privyx.testing import PolicySuite
+
+from policy import SamplePolicy
+
+
+class TestSamplePolicy(PolicySuite):
+    component = SamplePolicy
+    options = {"excluded": ["PHONE"]}
 """

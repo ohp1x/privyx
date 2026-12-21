@@ -1241,6 +1241,7 @@ the key, the command says so and that its value is used.
 privyx plugin list [--json]
 privyx plugin new detector --name NAME
 privyx plugin new provider --name NAME
+privyx plugin new policy --name NAME
 ```
 
 `list` prints the plugins the config loads (`plugins.paths` and `plugins.modules`),
@@ -1267,3 +1268,5 @@ To run the generated example, see the
 [detector plugin tutorial](../tutorials/detector-plugin.md#start-with-a-scaffold).
 
 `new provider` creates a directory named `NAME` with `provider.py`, `privyx.yaml`, and `test_provider.py`. The generated provider uses `ProviderSuite` for an offline test and leaves your active config untouched. The same lowercase name rules and destination checks apply, and built-in provider names are refused.
+
+`new policy` creates a directory named `NAME` with `policy.py`, `privyx.yaml`, and `test_policy.py`. The generated policy keeps all spans by default and uses `PolicySuite` for an offline test. Set `policy.excluded` to exclude entity types. The command leaves your active config untouched and refuses built-in names or existing destinations.

@@ -161,6 +161,8 @@ Created provider plugin in acme/
 
 The generated project uses `ProviderSuite` and does not load a plugin, change your configuration, or install packages. Run its test from the generated directory with `pytest -q test_provider.py`.
 
+Create a policy plugin with `privyx plugin new policy --name acme`. It uses `PolicySuite`, keeps every span by default, and accepts entity types to exclude in `policy.excluded`.
+
 ## Enabling
 
 List a directory or a single `.py` file under `plugins.paths`. Each directory

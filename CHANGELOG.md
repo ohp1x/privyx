@@ -75,6 +75,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- **CLI:** `privyx plugin new policy` creates a working policy plugin with a sample config and offline conformance test
 - **Detection:** a synthetic English and Indonesian evaluation compares name and postal address detection with built-in regex and optional Presidio
 - **Examples:** use `AsyncOpenAI` with Privyx in the same process to restore ordinary and streamed replies from a mock provider
 - **Masking:** an offline evaluation measures name and postal address coverage before and after policy selection, upstream visibility, and exact reply restoration
