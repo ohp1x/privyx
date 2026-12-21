@@ -601,6 +601,23 @@ def test_lint_expect_repeated_occurrences_and_unicode_offsets(
     assert "john" not in unicode.stdout
 
 
+def test_lint_expect_checks_overlapping_occurrences(runner: CliRunner, tmp_path: Path) -> None:
+    config = tmp_path / "c.yaml"
+    config.write_text(
+        "detectors:\n  regex:\n    builtins: false\n    terms: {}\n"
+        "    patterns: {PERSON: '^aba'}\n",
+        encoding="utf-8",
+    )
+    result = runner.invoke(
+        cli, ["-c", str(config), "config", "lint", "ababa", "--expect", "aba", "--json"]
+    )
+    assert result.exit_code == 1
+    [finding] = json.loads(result.stdout)["findings"]
+    assert (finding["entity"], finding["state"], finding["start"], finding["end"]) == (
+        "EXPECTED", "partly", 2, 5
+    )
+
+
 def test_lint_expect_rejects_missing_source_and_empty_value(runner: CliRunner) -> None:
     for args in (["--expect", "x"], ["--expect", ""]):
         result = runner.invoke(cli, ["config", "lint", *args])

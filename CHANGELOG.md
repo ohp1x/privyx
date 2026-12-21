@@ -11,6 +11,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **CLI:** check literal CI fixture values with `config lint --expect` without changing detector terms
 - **CLI:** read UTF-8 fixture files with `config lint --file`, including with `--expect`
 
+### Fixed
+
+- **CLI:** `config lint --expect` reports partially or fully exposed occurrences even when they overlap another occurrence
+
 ## [0.4.9] - 2026-12-21
 
 ### Added
