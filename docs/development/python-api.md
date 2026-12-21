@@ -45,6 +45,48 @@ The `plugins` check in `app.diagnostics.doctor()` counts non-built-in
 components by kind and name, matching `app.plugins.list()`. Components added
 in Python count even when `plugins.enabled` is `false`.
 
+## Test masking with pytest
+
+Install pytest alongside Privyx. Save this as `test_chat.py` and run
+`python -m pytest -q test_chat.py`. The plugin is opt-in. A synchronous test
+needs no async pytest plugin.
+
+```python
+pytest_plugins = ["privyx.testing.pytest"]
+
+
+def test_chat(privyx_masking, tmp_path):
+    config = tmp_path / "app.yaml"
+    config.write_text("detectors: {regex: {terms: {PROJECT: [apollo]}}}", encoding="utf-8")
+    privyx_masking(
+        config,
+        "Tell ana@example.com about apollo",
+        [("EMAIL", "ana@example.com"), ("PROJECT", "apollo")],
+    )
+```
+
+Pass your application's offline test configuration, a synthetic prompt and
+one `(type, value)` pair per token in prompt order, including repeats. Use a
+reversible token operator. Types are read as written in the token. Compact
+tokens carry only initials, so use full tokens to distinguish entity types
+with the same initials.
+
+The fixture runs one non-streaming Chat Completions
+request through `chat_transport` with a mock provider, a fresh memory vault
+and the anchor disabled. It refuses to open the engine if the built-in LLM
+detector is active, including under another name or through an environment
+override. The mock intercepts provider traffic only. Use trusted offline
+plugins because their setup and network calls run outside the mock.
+
+The mock must receive exactly one request. The fixture checks the entire JSON
+body for the listed strings, reads token types, count and positions from the
+masked message using the configured format, then checks that the echoed
+message restores exactly. Remove the `PROJECT` term to see an `upstream leak`
+failure. A missing call or a failed restore also fails the test. Fixture
+failures omit the prompt and payload in normal pytest and JUnit reports.
+Avoid `--full-trace`, which can reveal test source and arguments. Keep values
+out of test names and parameter IDs, which pytest prints independently.
+
 ## Services
 
 Each service is an attribute of the app, and experimental like it.
