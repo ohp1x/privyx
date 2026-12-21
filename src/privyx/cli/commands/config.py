@@ -6,11 +6,34 @@ import json
 import sys
 from contextlib import nullcontext
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol, cast
 
 import click
 
 from privyx.cli._options import fail, json_option, report_diagnostics
+
+
+class _TextFinding(Protocol):
+    entity: str
+    start: int
+    end: int
+    state: str
+    reason: str
+
+
+class _TextLint(Protocol):
+    findings: list[_TextFinding]
+
+
+class _ConfigLint(Protocol):
+    checked: list[str]
+    unchecked: list[str]
+    warnings: list[str]
+    terms: int
+    spellings: int
+    samples: int
+    leaks: int
+    advice: dict[str, list[Any]]
 
 
 @click.group("config", invoke_without_command=True)
@@ -294,8 +317,10 @@ def trust() -> None:
 
 
 @config.command("lint")
+@click.argument("text", required=False)
+@click.option("--stdin", "use_stdin", is_flag=True, help="Read text from stdin")
 @json_option
-def lint(as_json: bool) -> None:
+def lint(text: str | None, use_stdin: bool, as_json: bool) -> None:
     """Show spellings of your terms and built-in values that are not masked.
 
     Each term in the config is tried in other spellings (DB_JOHN, JOHN__SMITH,
@@ -310,9 +335,43 @@ def lint(as_json: bool) -> None:
     from privyx.app import Privyx
     from privyx.core import PrivyxError
 
+    if text is not None and use_stdin:
+        raise click.UsageError("Provide text or use --stdin, not both")
+    input_text = sys.stdin.read() if use_stdin else text
+    if input_text is not None:
+        try:
+            with report_diagnostics() if as_json else nullcontext():
+                text_found = cast(_TextLint, asyncio.run(Privyx().diagnostics.lint(input_text)))
+        except PrivyxError as exc:
+            fail(exc)
+        if as_json:
+            findings = [
+                {
+                    "entity": f.entity,
+                    "start": f.start,
+                    "end": f.end,
+                    "state": f.state,
+                    "reason": f.reason,
+                }
+                for f in text_found.findings
+            ]
+            click.echo(json.dumps({"findings": findings, "leaks": len(findings)}, indent=2))
+        else:
+            for finding in text_found.findings:
+                click.echo(
+                    f"  {finding.start}:{finding.end}  {finding.state:<7} "
+                    f"{finding.entity:<14} {input_text[finding.start : finding.end]!r}  "
+                    f"{finding.reason}"
+                )
+            click.echo(
+                "No leaks found."
+                if not text_found.findings
+                else f"Found {len(text_found.findings)} leak(s)."
+            )
+        sys.exit(1 if text_found.findings else 0)
     try:
         with report_diagnostics() if as_json else nullcontext():
-            found = asyncio.run(Privyx().diagnostics.lint())
+            found = cast(_ConfigLint, asyncio.run(Privyx().diagnostics.lint()))
     except PrivyxError as exc:
         fail(exc)
     if as_json:

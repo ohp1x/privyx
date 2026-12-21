@@ -63,13 +63,13 @@ class Diagnostics:
             return [Checked("configuration", False, f"{type(exc).__name__}: {exc}")]
         return _doctor(settings, self._app)
 
-    async def lint(self) -> Lint:
+    async def lint(self, text: str | None = None) -> Lint | TextLint:
         """The spellings of the configured terms, and built-in values, that are not masked.
 
         Raises:
             ConfigError: If the settings cannot be read.
         """
-        return await _lint(self._app)
+        return await (_lint(self._app) if text is None else _lint_text(self._app, text))
 
 
 def _doctor(settings: Settings, app: Privyx) -> list[Checked]:
@@ -632,6 +632,22 @@ class Missed:
 
 
 @dataclass(frozen=True)
+class TextFinding:
+    """One configured term that detector and policy left partly or wholly visible."""
+
+    entity: str
+    start: int
+    end: int
+    state: str
+    reason: str
+
+
+@dataclass(frozen=True)
+class TextLint:
+    findings: list[TextFinding] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
 class Lint:
     """What ``privyx config lint`` found."""
 
@@ -754,6 +770,70 @@ async def _lint(app: Privyx) -> Lint:
             Missed(state, probe.entity, probe.text)
         )
     return Lint(warnings, unchecked, list(checked), advice, len(probes), len(terms), samples)
+
+
+async def _lint_text(app: Privyx, text: str) -> TextLint:
+    """Check configured terms in TEXT through the normal detector and policy."""
+    from privyx.app._build import build_detector, build_policy
+    from privyx.app._plugins import load_plugins
+    from privyx.core import Context
+
+    loaded = app._read(app._config)
+    settings = loaded.settings
+    if settings.proxy.mode == "forward":
+        from privyx.proxy._forward._policy import require_extra, validate
+
+        validate(settings)
+        require_extra()
+    else:
+        load_plugins(settings, app)
+    detector = build_detector(settings.detectors, app)
+    policy = build_policy(settings, app)
+    context = Context()
+    detection = await detector.detect(text, context)
+    detection = await select(policy, detection, context)
+    masked = detection.merged(text).spans
+    terms = {
+        (entity, str(value).strip())
+        for section in settings.active_detectors.values()
+        for entity, values in section.model_dump().get("terms", {}).items()
+        for value in values
+        if str(value).strip()
+    }
+    findings: list[TextFinding] = []
+    seen: set[tuple[str, int, int]] = set()
+    for entity, term in terms:
+        for parts in _spellings(term):
+            candidate = "".join(part for part, _ in parts)
+            sensitive: set[int] = set()
+            at = 0
+            for part, secret in parts:
+                if secret:
+                    sensitive.update(range(at, at + len(part)))
+                at += len(part)
+            for match in re.finditer(re.escape(candidate), text, re.IGNORECASE):
+                start = match.start()
+                end = start + len(candidate)
+                covered = {
+                    i for span in masked for i in range(max(start, span.start), min(end, span.end))
+                }
+                sensitive_positions = {start + i for i in sensitive}
+                missing = sensitive_positions - covered
+                covered_sensitive = sensitive_positions & covered
+                if missing and (entity, start, end) not in seen:
+                    seen.add((entity, start, end))
+                    state = "partly" if covered_sensitive else "missed"
+                    findings.append(
+                        TextFinding(
+                            entity,
+                            start,
+                            end,
+                            state,
+                            "detector or policy left sensitive characters unmasked",
+                        )
+                    )
+    findings.sort(key=lambda item: (item.start, item.end, item.entity))
+    return TextLint(findings)
 
 
 def _spellings(term: str) -> list[Parts]:
