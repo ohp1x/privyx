@@ -833,8 +833,10 @@ async def _lint_text(app: Privyx, text: str, expect: str | None = None) -> TextL
                         )
                     )
     if expect is not None:
-        for match in re.finditer(re.escape(expect), text):
-            start, end = match.span()
+        offset = 0
+        while (start := text.find(expect, offset)) != -1:
+            end = start + len(expect)
+            offset = start + 1
             covered = {
                 i for span in masked for i in range(max(start, span.start), min(end, span.end))
             }
