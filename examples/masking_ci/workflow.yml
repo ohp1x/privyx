@@ -13,5 +13,5 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: python -m pip install "privyx==0.4.5" "pytest>=8,<10"
+      - run: python -m pip install "privyx==0.4.10" "pytest>=8,<10"
       - run: python -m pytest -q examples/masking_ci/test_masking.py

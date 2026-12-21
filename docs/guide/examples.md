@@ -163,11 +163,11 @@ Python 3.12 or newer to install the test tools and run the example locally:
 ```bash
 python -m venv .venv
 source .venv/bin/activate
-python -m pip install "privyx==0.4.5" "pytest>=8,<10"
+python -m pip install "privyx==0.4.10" "pytest>=8,<10"
 python -m pytest -q examples/masking_ci/test_masking.py
 ```
 
-After installation the example runs offline. It reads the adjacent config,
+The file fixture test passes a UTF-8 path directly to `config lint --file` and checks a synthetic email with `--expect`. Use only synthetic values for positional text and `--expect` because shell history and process listings can expose command arguments. After installation the example runs offline. It reads the adjacent config,
 uses the regex detector, and passes no provider credentials or Privyx
 environment overrides to the subprocess.
 

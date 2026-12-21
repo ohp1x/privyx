@@ -319,12 +319,22 @@ def trust() -> None:
 @config.command("lint")
 @click.argument("text", required=False)
 @click.option("--stdin", "use_stdin", is_flag=True, help="Read text from stdin")
+@click.option(
+    "--file", "file_path", metavar="PATH", type=click.Path(path_type=Path, dir_okay=False),
+    help="Read text from a UTF-8 file",
+)
 @click.option("--expect", metavar="VALUE", help="Check every literal VALUE in the input")
 @json_option
-def lint(text: str | None, use_stdin: bool, expect: str | None, as_json: bool) -> None:
+def lint(
+    text: str | None,
+    use_stdin: bool,
+    file_path: Path | None,
+    expect: str | None,
+    as_json: bool,
+) -> None:
     """Show spellings of your terms and built-in values that are not masked.
 
-    --expect checks each literal occurrence in TEXT or stdin without adding it to the detector.
+    --expect checks each literal occurrence in the input without adding it to the detector.
 
     Each term in the config is tried in other spellings (DB_JOHN, JOHN__SMITH,
     john%20smith, zero-width and fullwidth characters), and a few fake built-in
@@ -338,13 +348,20 @@ def lint(text: str | None, use_stdin: bool, expect: str | None, as_json: bool) -
     from privyx.app import Privyx
     from privyx.core import PrivyxError
 
-    if text is not None and use_stdin:
-        raise click.UsageError("Provide text or use --stdin, not both")
+    if sum((text is not None, use_stdin, file_path is not None)) > 1:
+        raise click.UsageError("Provide exactly one of TEXT, --stdin, or --file")
     if expect is not None and not expect:
         raise click.UsageError("--expect VALUE must not be empty")
-    if expect is not None and text is None and not use_stdin:
-        raise click.UsageError("--expect requires TEXT or --stdin")
-    input_text = sys.stdin.read() if use_stdin else text
+    if expect is not None and text is None and not use_stdin and file_path is None:
+        raise click.UsageError("--expect requires TEXT, --stdin, or --file")
+    input_text: str | None
+    if file_path is not None:
+        try:
+            input_text = file_path.read_bytes().decode("utf-8")
+        except (OSError, UnicodeDecodeError) as exc:
+            raise click.UsageError("Cannot read --file as UTF-8 text") from exc
+    else:
+        input_text = sys.stdin.read() if use_stdin else text
     if expect is not None and expect not in (input_text or ""):
         raise click.UsageError("--expect VALUE was not found in the input")
     if input_text is not None:

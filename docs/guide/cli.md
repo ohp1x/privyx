@@ -888,9 +888,10 @@ privyx config lint [--json] TEXT
 privyx config lint --stdin [--json]
 privyx config lint --expect VALUE TEXT [--json]
 privyx config lint --expect VALUE --stdin [--json]
+privyx config lint --file PATH [--expect VALUE] [--json]
 ```
 
-With TEXT or `--stdin`, lint checks that input read-only through the configured detector and policy. It reports full misses and partial masking with character offsets, entity, state, and reason. JSON contains only finding metadata and counts, never the input or configured terms. The command exits 1 only when text leaks are found. Use `--expect VALUE` to check every literal occurrence of an additional value without adding it to the detector configuration. The value must occur in TEXT or stdin, and an unmasked occurrence is reported as `EXPECTED`. Empty or missing values are usage errors. File input and `--fix` are not available.
+Supply one text source: TEXT, `--stdin`, or a UTF-8 file with `--file PATH`. An empty file is valid. Lint checks the input read-only through the configured detector and policy. It reports full misses and partial masking with character offsets, entity, state, and reason. JSON contains only finding metadata and counts, never the input or configured terms. The command exits 1 only when text leaks are found. Use `--expect VALUE` to check every literal occurrence of an additional value without adding it to the detector configuration. The value must occur in the input, and an unmasked occurrence is reported as `EXPECTED`. Empty or missing values are usage errors. An unreadable file or invalid UTF-8 exits with status 2. Use only synthetic values for positional text and `--expect` because shell history and process listings can expose command arguments.
 
 Each entry under `detectors.regex.terms` is tried as written and in spellings a term
 list tends to miss: inside an identifier (`DB_JOHN`, `john_dev`), with its
