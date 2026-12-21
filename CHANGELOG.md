@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- **CLI:** check literal CI fixture values with `config lint --expect` without changing detector terms
+
 ## [0.4.9] - 2026-12-21
 
 ### Added

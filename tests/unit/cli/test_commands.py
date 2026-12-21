@@ -464,6 +464,112 @@ def test_lint_text_stdin_clean_and_unicode_offsets(runner: CliRunner, tmp_path: 
     assert "Checked" in no_input.output
 
 
+def test_lint_expect_checks_literal_occurrences_without_exposing_value(
+    runner: CliRunner, tmp_path: Path
+) -> None:
+    config = tmp_path / "c.yaml"
+    config.write_text(
+        "detectors:\n  regex:\n    builtins: false\n    terms: {}\n"
+        "    patterns:\n      EMAIL: '[^ ]+@[^ ]+'\n",
+        encoding="utf-8",
+    )
+    result = runner.invoke(
+        cli,
+        [
+            "-c", str(config), "config", "lint", "mail ana@example.com",
+            "--expect", "ana@example.com", "--json",
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout)["leaks"] == 0
+
+    result = runner.invoke(
+        cli,
+        [
+            "-c", str(config), "config", "lint", "secret secret",
+            "--expect", "secret", "--json",
+        ],
+    )
+    assert result.exit_code == 1
+    report = json.loads(result.stdout)
+    assert report["leaks"] == 2
+    assert "secret" not in result.output
+
+
+def test_lint_expect_reports_partial_and_policy_rejected_json(
+    runner: CliRunner, tmp_path: Path
+) -> None:
+    partial = tmp_path / "partial.yaml"
+    partial.write_text(
+        "detectors:\n  regex:\n    builtins: false\n    terms: {}\n"
+        "    patterns:\n      PERSON: jo\n",
+        encoding="utf-8",
+    )
+    result = runner.invoke(
+        cli, ["-c", str(partial), "config", "lint", "john", "--expect", "john", "--json"]
+    )
+    assert result.exit_code == 1
+    report = json.loads(result.stdout)
+    assert report["findings"] == [{
+        "entity": "EXPECTED", "start": 0, "end": 4,
+        "state": "partly", "reason": "detector or policy left sensitive characters unmasked",
+    }]
+    assert "john" not in result.stdout
+
+    rejected = tmp_path / "rejected.yaml"
+    rejected.write_text(
+        "detectors:\n  regex:\n    builtins: false\n    terms: {}\n"
+        "    patterns:\n      PERSON: john\npolicy:\n  type: strict\n  allowed: [EMAIL]\n",
+        encoding="utf-8",
+    )
+    result = runner.invoke(
+        cli, ["-c", str(rejected), "config", "lint", "john", "--expect", "john", "--json"]
+    )
+    assert result.exit_code == 1
+    assert json.loads(result.stdout)["findings"][0]["state"] == "missed"
+    assert "john" not in result.stdout
+
+
+def test_lint_expect_repeated_occurrences_and_unicode_offsets(
+    runner: CliRunner, tmp_path: Path
+) -> None:
+    config = tmp_path / "c.yaml"
+    config.write_text(
+        "detectors:\n  regex:\n    builtins: false\n    terms: {}\n"
+        "    patterns:\n      EMAIL: '[^ ]+@[^ ]+'\n",
+        encoding="utf-8",
+    )
+    repeated = runner.invoke(
+        cli,
+        [
+            "-c", str(config), "config", "lint", "ana@example.com ana@example.com",
+            "--expect", "ana@example.com", "--json",
+        ],
+    )
+    assert repeated.exit_code == 0
+    assert json.loads(repeated.stdout)["leaks"] == 0
+
+    unicode = runner.invoke(
+        cli,
+        ["-c", str(config), "config", "lint", "😀 john", "--expect", "john", "--json"],
+    )
+    assert unicode.exit_code == 1
+    finding = json.loads(unicode.stdout)["findings"][0]
+    assert (finding["start"], finding["end"]) == (2, 6)
+    assert "john" not in unicode.stdout
+
+
+def test_lint_expect_rejects_missing_source_and_empty_value(runner: CliRunner) -> None:
+    for args in (["--expect", "x"], ["--expect", ""]):
+        result = runner.invoke(cli, ["config", "lint", *args])
+        assert result.exit_code == 2
+
+    result = runner.invoke(cli, ["config", "lint", "fixture", "--expect", "secret", "--json"])
+    assert result.exit_code == 2
+    assert result.stdout == ""
+    assert "secret" not in result.stderr
+
+
 def test_lint_text_requires_one_argument(runner: CliRunner) -> None:
     result = runner.invoke(cli, ["config", "lint", "one", "two"])
     assert result.exit_code == 2
