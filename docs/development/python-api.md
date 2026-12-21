@@ -17,6 +17,14 @@ in code. Serve it, or take only the engine or a service for your program.
 --8<-- "examples/privyx_app.py"
 ```
 
+## Package exports
+
+Import `Privyx`, `Settings`, and `load_config` from `privyx` to assemble an app
+or read its settings. The package also exports `PrivacyEngine`, `Session`,
+`PrivyxError`, `ConfigError`, and `__version__`. Modules with a leading
+underscore are implementation details. See the [public import tests](https://github.com/ohp1x/privyx/blob/main/tests/unit/app/test_plugins.py)
+and the [tests that run the Python examples](https://github.com/ohp1x/privyx/blob/main/tests/integration/test_examples.py).
+
 ## The class
 
 | Call | Does |
@@ -30,7 +38,8 @@ in code. Serve it, or take only the engine or a service for your program.
 | `app.router` | A FastAPI `APIRouter` whose routes the proxy serves beside its own. |
 | `app.add_middleware(factory, priority=0, **options)` | Serves every request through ASGI middleware, before the routes. |
 | `app.settings` | The settings, read once. |
-| `app.serve()` | Serves the proxy until stopped, as `privyx proxy` does, with the routes and listeners. |
+| `app.serve(watch=())` | Serves the proxy with its routes and listeners. In transparent or gateway mode with a single worker, pass paths to return `True` when a watched file changes. |
+| `Privyx.wait_for_change(paths)` | Blocks until a watched file changes. |
 | `app.asgi()` | The same app for another ASGI server: `uvicorn --factory acme.app:make_app`, where `make_app` returns `Privyx(...).asgi()`. A parent app that mounts it must run its lifespan. |
 | `app.engine()` | An async context manager that yields the privacy engine with the components added. Contexts open at once share it, and the last to leave closes it. See [Python library](python-library.md) for its calls. |
 | `app.chat_transport(upstream_client=None)` | An async context manager that yields an HTTPX transport for in-process OpenAI Chat Completions, OpenAI Responses, or Anthropic Messages. See [SDK setup and lifecycle](../tutorials/sdk-app.md#without-a-listening-socket). |
@@ -93,16 +102,16 @@ Each service is an attribute of the app, and experimental like it.
 
 | Service | For |
 |---|---|
-| `app.masking` | `detect`, `mask`, `unmask`, and `mask_document` |
-| `app.sessions` | The vault's sessions: `list`, `get`, `find_token`, `export`, `prune` |
-| `app.features` | `list`, `get`, and `enable` or `disable` in this process, unsaved |
-| `app.config` | Read, explain, change, and validate the configuration |
-| `app.audit` | The audit trail and the tap: `totals`, `records`, `tap_files` |
+| `app.masking` | `detect`, `mask`, `unmask`, `mask_document`, and `format_of` |
+| `app.sessions` | The vault's sessions: `list`, `get`, `find_token`, `export`, `prune`, with `vault_type` and `persistent` properties |
+| `app.features` | Inspect with `list`, `get`, `configured`, and `options`. Manage the lifecycle with `running`, `enable`, and `disable` |
+| `app.config` | Inspect with `files`, `show`, `get`, `explain`, `schema`, `routes`, and `check_forward_route`. Edit with `set` and `unset`, check with `validate`, and record trust in local files with `trust` |
+| `app.audit` | The audit trail and the tap: `path`, `totals`, `records`, `conversation`, `tap_files`, with `enabled` and `tapping` properties |
 | `app.plugins` | `list` shows configured plugins, registered components, and installed packages |
-| `app.agents` | The agents `privyx run` launches |
-| `app.diagnostics` | The checks of `privyx doctor` and `privyx config lint` |
-| `app.inspection` | Detection span by span, and regex checks, for `privyx detect` |
-| `app.workspace` | The working directory's scan, and the checks of its git hooks |
+| `app.agents` | Manage launches with `list`, `plan`, `harvest`, `check`, `run`, and `serve` |
+| `app.diagnostics` | Run `doctor` and `lint` |
+| `app.inspection` | Inspect detection with `spans`, `preview`, and `explain`, and regexes with `patterns` and `check_pattern` |
+| `app.workspace` | Use `scan` and `add` for discovered terms. Git hook operations use `codec`, `check_diff`, `check_staged`, `check_message`, and `install_hooks` |
 
 [Python library](python-library.md#mask-without-holding-an-engine) has an
 example with `app.masking` and `app.sessions`.

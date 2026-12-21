@@ -14,7 +14,7 @@ import pytest
 from privyx.core import EventBus, Exchange
 from privyx.detectors import RegexDetector
 from privyx.engine import PrivacyEngine
-from privyx.events import ProxyResponse, RequestMasked, RequestReceived
+from privyx.events import ProxyResponse, RequestEnded, RequestMasked, RequestReceived
 from privyx.operators import PseudonymOperator
 from privyx.policies import DefaultPolicy
 from privyx.proxy import Pipeline
@@ -66,6 +66,19 @@ class _Proxy:
     def events(self, name: str) -> list[dict[str, Any]]:
         records = [json.loads(line) for line in self.trail.getvalue().splitlines()]
         return [r for r in records if r["event"] == name]
+
+
+async def test_received_and_ended_identify_the_same_request() -> None:
+    received: list[RequestReceived] = []
+    ended: list[RequestEnded] = []
+    proxy = _Proxy((RequestReceived, received.append), (RequestEnded, ended.append))
+
+    status, _ = await proxy.post(CHAT)
+
+    assert status == 200
+    [start] = received
+    [end] = ended
+    assert start.request_id and end.request_id == start.request_id
 
 
 async def test_what_a_received_listener_adds_is_masked_and_sent() -> None:

@@ -134,6 +134,11 @@ def _loaded(tmp_path: Path, source: str = CONFIGURED, **settings: Any) -> Privyx
 @pytest.mark.parametrize(
     "package",
     [
+        "privyx",
+        "privyx.agents",
+        "privyx.dialects",
+        "privyx.features",
+        "privyx.secrets",
         "privyx.vaults",
         "privyx.anchors",
         "privyx.policies",
@@ -150,6 +155,21 @@ def test_each_kind_package_names_its_public_classes(package: str) -> None:
     assert all(hasattr(module, name) for name in module.__all__)
     with pytest.raises(AttributeError):
         _ = module.Nothing
+
+
+def test_documented_package_exports() -> None:
+    import privyx
+
+    assert {
+        "ConfigError",
+        "PrivacyEngine",
+        "Privyx",
+        "PrivyxError",
+        "Session",
+        "Settings",
+        "__version__",
+        "load_config",
+    } <= set(privyx.__all__)
 
 
 def test_the_old_plugin_module_is_gone() -> None:

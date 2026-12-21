@@ -31,6 +31,12 @@ which adds components, listeners, and routes to the app it is given.
 | [Dialect](#dialect) | `privyx.dialects.Dialect` | none: set `content_keys` | a value of `proxy.routes` | `DialectSuite` |
 | [Feature](#feature) | `privyx.features.Feature` | none: mark listeners with `listen` | `features.<name>` | `FeatureSuite` |
 
+For each row, extend the listed base class's `Options` to declare settings
+and register the component class with `app.add(cls)` inside `setup(app)`.
+The [built-in conformance tests](https://github.com/ohp1x/privyx/blob/main/tests/conformance/test_builtins.py)
+run the listed suite for each kind. The [loader tests](https://github.com/ohp1x/privyx/blob/main/tests/unit/app/test_plugins.py)
+exercise registration, option validation, missing setup, and setup once per app.
+
 The values components share, such as `Context`, `Detection`, `Session`,
 `TransformResult`, and the errors, are in `privyx.core`. The suites are in
 `privyx.testing`.
@@ -811,7 +817,7 @@ must be shared between server processes sets `single_process = True`, and
 ### Events
 
 The event classes are in `privyx.events`. A listener of a class also hears its
-subclasses, so one of `Notification` hears every notification.
+subclasses, so a listener for `privyx.core.Notification` hears every notification.
 
 **Interceptable** events happen inside a flow. A listener that fails stops it:
 the app does not start, or the request is refused.
@@ -845,6 +851,11 @@ listener that fails is logged, and the others still run.
 | `session.created`, `.transform`, `.restore`, `.deleted` | `SessionCreated`, `SessionTransform`, `SessionRestore`, `SessionDeleted` | The [audit events](../observability/audit-events.md) of a session |
 | `proxy.request`, `.response`, `.error`, `.passthrough`, `.blocked` | `ProxyRequest`, `ProxyResponse`, `ProxyError`, `ProxyPassthrough`, `ProxyBlocked` | The audit events of an exchange |
 | `run.unproxied`, `run.budget_exceeded` | `RunUnproxied`, `RunBudgetExceeded` | The audit events of `privyx run` |
+| `forward.protect`, `.bypass`, `.block` | `ForwardProtect`, `ForwardBypass`, `ForwardBlock` | The forward proxy protects a request, bypasses inspection, or refuses traffic |
+
+The names `response.received`, `response.restored`, and `response.event` are reserved. Privyx emits none of them.
+
+The [request listener tests](https://github.com/ohp1x/privyx/blob/main/tests/unit/proxy/test_request_events.py) exercise the masked-header and request timing examples above. The [app tests](https://github.com/ohp1x/privyx/blob/main/tests/unit/app/test_plugins.py) observe startup and shutdown, the [feature tests](https://github.com/ohp1x/privyx/blob/main/tests/unit/app/test_features.py) capture a session notification, and the [forward proxy tests](https://github.com/ohp1x/privyx/blob/main/tests/integration/test_forward_proxy.py) check forward decisions.
 
 A listener runs in place, sync or awaited, so one that does network I/O should
 start a task of its own. A feature can emit notifications through
