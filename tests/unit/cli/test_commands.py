@@ -429,6 +429,47 @@ def _lint(runner: CliRunner, tmp_path: Path, config: str) -> tuple[int, dict[str
     return result.exit_code, groups
 
 
+def test_lint_text_reports_leaks_and_safe_json(runner: CliRunner, tmp_path: Path) -> None:
+    config = tmp_path / "c.yaml"
+    config.write_text(
+        "detectors:\n  regex:\n    builtins: false\n    merge_terms: false\n"
+        "    terms:\n      PERSON: [john smith]\n    patterns:\n      PERSON: smith\n",
+        encoding="utf-8",
+    )
+    result = runner.invoke(cli, ["-c", str(config), "config", "lint", "hello john smith"])
+    assert result.exit_code == 1
+    assert "partly" in result.output and "PERSON" in result.output
+    result = runner.invoke(cli, ["-c", str(config), "config", "lint", "--json", "hello john smith"])
+    assert result.exit_code == 1
+    report = json.loads(result.output)
+    assert report["leaks"] == 1 and report["findings"][0]["start"] == 6
+    assert "john smith" not in result.output
+    mixed = runner.invoke(cli, ["-c", str(config), "config", "lint", "hello JOHN SMITH"])
+    assert mixed.exit_code == 1 and "6:16" in mixed.output
+
+
+def test_lint_text_stdin_clean_and_unicode_offsets(runner: CliRunner, tmp_path: Path) -> None:
+    config = tmp_path / "c.yaml"
+    config.write_text(
+        "detectors:\n  regex:\n    builtins: false\n    merge_terms: false\n"
+        "    terms:\n      PERSON: [john]\n    patterns:\n      PERSON: xxxxx\n",
+        encoding="utf-8",
+    )
+    result = runner.invoke(cli, ["-c", str(config), "config", "lint", "--stdin"], input="😀\njohn")
+    assert result.exit_code == 1
+    assert "start" not in result.output and "2:6" in result.output
+    clean = runner.invoke(cli, ["-c", str(config), "config", "lint", "--stdin"], input="hello")
+    assert clean.exit_code == 0 and "No leaks" in clean.output
+    no_input = runner.invoke(cli, ["-c", str(config), "config", "lint"])
+    assert "Checked" in no_input.output
+
+
+def test_lint_text_requires_one_argument(runner: CliRunner) -> None:
+    result = runner.invoke(cli, ["config", "lint", "one", "two"])
+    assert result.exit_code == 2
+    assert "unexpected extra argument" in result.output
+
+
 def test_lint_suggests_the_option_that_masks_a_spelling(runner: CliRunner, tmp_path: Path) -> None:
     code, groups = _lint(
         runner,

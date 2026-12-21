@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- **CLI:** test configured masking on text with `config lint`, including stdin and leak metadata
+
 ## [0.4.7] - 2026-12-21
 
 ### Added

@@ -884,7 +884,11 @@ masking with a configuration.
 
 ```bash
 privyx config lint [--json]
+privyx config lint [--json] TEXT
+privyx config lint --stdin [--json]
 ```
+
+With TEXT or `--stdin`, lint checks that input read-only through the configured detector and policy. It reports full misses and partial masking with character offsets, entity, state, and reason. JSON contains only finding metadata and counts, never the input or configured terms. The command exits 1 only when text leaks are found. File input, `--fix`, and `--expect` are not available.
 
 Each entry under `detectors.regex.terms` is tried as written and in spellings a term
 list tends to miss: inside an identifier (`DB_JOHN`, `john_dev`), with its
