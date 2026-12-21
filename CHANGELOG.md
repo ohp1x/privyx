@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- **Python API:** opt in to a pytest fixture that checks masking and response restoration offline for Chat Completions
+
 ## [0.4.8] - 2026-12-21
 
 ### Added
