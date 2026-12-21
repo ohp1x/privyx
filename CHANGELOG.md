@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- **Benchmarks:** compare cold and cached requests with and without synthetic API key or secret findings
 - **CLI:** check literal CI fixture values with `config lint --expect` without changing detector terms
 - **CLI:** read UTF-8 fixture files with `config lint --file`, including with `--expect`
 

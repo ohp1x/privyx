@@ -206,6 +206,20 @@ Compare only runs with matching workload hashes, settings, parameters, and
 environments. Use repeated runs: a p95 from 15 or 30 samples is only a local
 diagnostic, and CPU frequency or background work can noticeably move it.
 
+Use `--paired-patterns` to measure `API_KEY` first, then `SECRET`. Each pair
+has the same wire size and changes only a synthetic marker in each user turn
+or tool result. The coding-agent pairs use synthetic source lines. Before
+timing each input, the benchmark checks both target counts on the unique text
+leaves. Clean inputs have zero of either target and retain the benchmark
+emails. Matching inputs have one finding of the selected type per turn pair.
+The workload name identifies the scenario, target and variant in the report.
+
+```bash
+for round in 1 2 3; do
+  make bench-requests BENCH_ARGS="--paired-patterns --size-kb 400 --iterations 10 --output /tmp/privyx-paired-${round}.json" || break
+done
+```
+
 Per-pattern timings scan the same unique leaves as the request walker,
 including validation and span creation. They identify expensive patterns; their
 sum is not the request latency. For call-level profiling, record a separate

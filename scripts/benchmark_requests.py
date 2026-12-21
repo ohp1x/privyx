@@ -47,12 +47,13 @@ CORPUS = ROOT / "tests/unit/detectors/corpus"
 LABEL = re.compile(r"⟦[A-Z_]+:(.*?)⟧", re.DOTALL)
 
 
-def coding_agent_body(kb: int) -> bytes:
+def coding_agent_body(kb: int, sources: list[str] | None = None) -> bytes:
     """Claude-style tool turns from the synthetic detection corpus, about kb KiB."""
-    sources = [
-        LABEL.sub(lambda m: m[1].replace("·", ""), p.read_text(encoding="utf-8"))
-        for p in sorted(CORPUS.glob("*.txt"))
-    ]
+    if sources is None:
+        sources = [
+            LABEL.sub(lambda m: m[1].replace("·", ""), p.read_text(encoding="utf-8"))
+            for p in sorted(CORPUS.glob("*.txt"))
+        ]
     if not sources:
         raise RuntimeError("synthetic detection corpus is missing")
     messages: list[dict[str, Any]] = []
@@ -101,6 +102,32 @@ def coding_agent_body(kb: int) -> bytes:
             "safeguards": {"cwd": "/home/benchmark@example.test/work"},
         }
     ).encode()
+
+
+def paired_workloads(kb: int):
+    markers = {
+        "API_KEY": ("xx-" + "a" * 16, "sk-" + "a" * 16),
+        "SECRET": ("document=fixture-value", "password=fixture-value"),
+    }
+    bases = {
+        "conversation": _claude_code_body(kb, "benchmark"),
+        "coding-agent": coding_agent_body(kb, ["print('fixture output')\n" * 100]),
+    }
+    for target, pair in markers.items():
+        for scenario, base in bases.items():
+            for variant, marker in zip(("clean", "matching"), pair, strict=True):
+                payload = json.loads(base)
+                messages = payload["messages"]
+                if scenario == "conversation":
+                    for message in messages[::2]:
+                        message["content"] += " " + marker
+                else:
+                    for message in messages[1::2]:
+                        message["content"][0]["content"] += " " + marker
+                expected = dict.fromkeys(markers, 0)
+                if variant == "matching":
+                    expected[target] = len(messages) // 2
+                yield f"{scenario}-{target}-{variant}", json.dumps(payload).encode(), expected
 
 
 def summary(samples: list[float]) -> dict[str, Any]:
@@ -199,12 +226,7 @@ async def request_case(
         await close()
 
 
-async def pattern_costs(body: bytes, iterations: int) -> dict[str, Any]:
-    """Per-entity detection on the same unique leaves the request walker scans.
-
-    Includes built-in validation and span creation. These isolated timings are
-    diagnostic; their sum is not an end-to-end latency estimate.
-    """
+async def request_leaves(body: bytes) -> dict[str, None]:
     texts: dict[str, None] = {}
 
     class Recorder(Detector):
@@ -220,6 +242,24 @@ async def pattern_costs(body: bytes, iterations: int) -> dict[str, Any]:
     )
     session = Session()
     await transform_request(json.loads(body), engine, session.session_id, session=session)
+    return texts
+
+
+def validate_counts(texts: dict[str, None], expected: dict[str, int]) -> dict[str, int]:
+    detector = RegexDetector()
+    counts = dict.fromkeys(expected, 0)
+    context = Context()
+    for text in texts:
+        for span in detector.detect_sync(text, context).spans:
+            if span.entity_type in counts:
+                counts[span.entity_type] += 1
+    if counts != expected:
+        raise ValueError(f"fixture counts {counts} differ from expected {expected}")
+    return counts
+
+
+def pattern_costs(texts: dict[str, None], iterations: int) -> dict[str, Any]:
+    """Time each built-in pattern on the unique leaves scanned by the request walker."""
     result = {}
     for entity, pattern in DEFAULT_PATTERNS.items():
         detector = RegexDetector(
@@ -276,16 +316,23 @@ def metadata(args: argparse.Namespace) -> dict[str, Any]:
 
 
 async def main(args: argparse.Namespace) -> None:
-    workloads = {
-        "conversation": _claude_code_body(args.size_kb, "benchmark"),
-        "coding-agent": coding_agent_body(args.size_kb),
-    }
+    workloads = (
+        paired_workloads(args.size_kb)
+        if args.paired_patterns
+        else (
+            ("conversation", _claude_code_body(args.size_kb, "benchmark"), None),
+            ("coding-agent", coding_agent_body(args.size_kb), None),
+        )
+    )
     report = metadata(args)
     if args.profile_dir:
         args.profile_dir.mkdir(parents=True, exist_ok=True)
-    for name, body in workloads.items():
+    for name, body, expected in workloads:
         profile = args.profile_dir / f"{name}.prof" if args.profile_dir else None
         entry: dict[str, Any] = {"body_bytes": len(body), "body_sha256": digest(body)}
+        texts = await request_leaves(body)
+        if expected is not None:
+            entry["target_counts"] = validate_counts(texts, expected)
         for cached in (False, True):
             mode = "cached" if cached else "cold"
             entry[mode] = await request_case(
@@ -302,7 +349,7 @@ async def main(args: argparse.Namespace) -> None:
                 f"(transform p50 {transform:.2f} ms)",
                 flush=True,
             )
-        entry["patterns"] = await pattern_costs(body, args.iterations)
+        entry["patterns"] = pattern_costs(texts, args.iterations)
         ranked = sorted(
             entry["patterns"]["entities"].items(), key=lambda p: p[1]["p50"], reverse=True
         )
@@ -318,6 +365,11 @@ async def main(args: argparse.Namespace) -> None:
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--paired-patterns",
+        action="store_true",
+        help="measure clean and matching API_KEY and SECRET pairs",
+    )
     parser.add_argument("--iterations", type=int, default=10)
     parser.add_argument("--size-kb", type=int, default=400, help="approximate content size in KiB")
     parser.add_argument("--output", type=Path, help="save samples and environment metadata as JSON")
