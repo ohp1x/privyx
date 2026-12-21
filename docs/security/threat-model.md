@@ -72,9 +72,10 @@ Client ──► [Privyx] ──► Provider
 - On a shared proxy, the ingress authenticates each caller with its own
   credential, removes `x-privyx-session` from callers other than a trusted
   backend, and limits the size of a request body.
-- The audit trail is best effort. A line that cannot be written is lost and
-  counted while the request goes on, so the trail is not proof that an exchange
-  did not happen.
+- With audit enabled, Privyx must open the trail at startup. After startup,
+  writes are best effort. A failed write leaves the request running, so a
+  missing line cannot rule out an exchange. See [audit and metrics](../guide/deployment.md#logs-audit-trail-and-metrics)
+  and [vault recovery limits](../guide/deployment.md#stored-session-tests-and-recovery-limits).
 - The detector is configured for the data it sees. A value no detector finds
   is not protected.
 
