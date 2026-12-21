@@ -164,3 +164,67 @@ def test_new_provider_refuses_builtin_and_invalid_names(
     refused = CliRunner().invoke(cli, [*NEW_PROVIDER, name])
     assert refused.exit_code != 0
     assert list(tmp_path.iterdir()) == []
+
+
+NEW_POLICY = ["plugin", "new", "policy", "--name"]
+
+
+def test_new_policy_generates_importable_project_and_suite(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    result = CliRunner().invoke(cli, [*NEW_POLICY, "acme"])
+    assert result.exit_code == 0, result.output
+    project = tmp_path / "acme"
+    assert {path.name for path in project.iterdir()} == {
+        "policy.py",
+        "privyx.yaml",
+        "test_policy.py",
+    }
+    tested = subprocess.run(
+        [sys.executable, "-m", "pytest", "-q", "test_policy.py"],
+        cwd=project,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert tested.returncode == 0, tested.stdout + tested.stderr
+
+
+@pytest.mark.parametrize("name", ["default", "strict", "Acme", "../outside"])
+def test_new_policy_refuses_builtin_and_invalid_names(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    refused = CliRunner().invoke(cli, [*NEW_POLICY, name])
+    assert refused.exit_code != 0
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_new_policy_preserves_existing_target_and_cleans_failed_write(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    target = tmp_path / "acme"
+    target.write_text("keep\n", encoding="utf-8")
+    refused = CliRunner().invoke(cli, [*NEW_POLICY, "acme"])
+    assert refused.exit_code != 0
+    assert target.read_text(encoding="utf-8") == "keep\n"
+
+    target.unlink()
+    original = Path.write_text
+    calls = 0
+
+    def fail_after_one(path: Path, *args: object, **kwargs: object) -> int:
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            raise OSError("simulated failure")
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "write_text", fail_after_one)
+    failed = CliRunner().invoke(cli, [*NEW_POLICY, "acme"])
+    assert failed.exit_code != 0
+    assert not target.exists()
+    assert list(tmp_path.iterdir()) == []
