@@ -8,6 +8,7 @@ import pytest
 from click.testing import CliRunner
 
 from privyx.agents._codex import custom_provider, openai_endpoint
+from privyx.app import Privyx
 from privyx.app._run import plan_launch as build_launch_plan
 from privyx.cli.main import cli
 from privyx.config.schema import AgentConfig, Settings
@@ -105,7 +106,24 @@ def test_custom_provider_never_receives_privyx_key(
     assert "privyx-key" not in output
 
 
-def test_custom_provider_under_another_path_is_refused(codex_home: Path) -> None:
+@pytest.mark.parametrize("custom", [False, True])
+@pytest.mark.parametrize("path", ["", "/api/v1/"])
+def test_codex_preserves_native_base_url(codex_home: Path, custom: bool, path: str) -> None:
+    config = (
+        'model_provider = "router"\n[model_providers.router]\nbase_url'
+        if custom
+        else "openai_base_url"
+    )
+    (codex_home / "config.toml").write_text(f'{config} = "https://router.test{path}"\n')
+    launch = Privyx().agents.plan("codex")
+    assert launch.plan.route == "https://router.test" + path.rstrip("/")
+    assert launch.settings.provider.path_mapping.strip_prefix == "/v1"
+
+
+def test_explicit_origin_refuses_another_path(
+    codex_home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PRIVYX_PROVIDER__PATH_MAPPING__MODE", "origin")
     output = _dry_run("codex", "--", "-c", 'model_providers.router.base_url="http://r.test/api/v1"')
     assert "cannot route Codex provider 'router'" in output
 

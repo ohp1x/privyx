@@ -152,6 +152,7 @@ class CodexAgent(Agent):
     """
 
     name = "codex"
+    preserve_endpoint_path = True
     metadata_keys = frozenset({"client_metadata"})
     masked_headers = frozenset({"x-codex-turn-metadata"})
 

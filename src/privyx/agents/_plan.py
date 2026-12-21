@@ -166,15 +166,16 @@ def _follow_endpoint(
         valid = False
     if not valid:
         raise ConfigError(f"cannot route {label}: expected an HTTP(S) endpoint")
-    # Prefix mapping keeps the endpoint's path; origin mapping drops it.
-    if settings.provider.path_mapping.mode == "origin" and (
-        parsed.path.rstrip("/") != spec.base_path.rstrip("/")
-    ):
-        raise ConfigError(
-            f"cannot route {label}: its path must match the agent base_path; "
-            "set provider.path_mapping.mode to prefix, or set base_path to the "
-            "endpoint path and configure matching proxy.routes"
-        )
+    mapping = settings.provider.path_mapping
+    if mapping.mode == "origin" and parsed.path.rstrip("/") != spec.base_path.rstrip("/"):
+        if spec.agent.preserve_endpoint_path and "provider.path_mapping.mode" not in sources:
+            mapping.mode = "prefix"
+        else:
+            raise ConfigError(
+                f"cannot route {label}: its path must match the agent base_path; "
+                "set provider.path_mapping.mode to prefix, or set base_path to the "
+                "endpoint path and configure matching proxy.routes"
+            )
     settings.upstream_url = endpoint.url
     sources["upstream_url"] = endpoint.origin
 
@@ -252,17 +253,6 @@ def build_launch_plan(
             # A type's variables follow the provider in effect, as pi's does.
             custom[key] = value
             env_sources[key] = provenance.get("provider.type", "defaults")
-    mapping = settings.provider.path_mapping
-    if mapping.mode == "prefix":
-        # The tool's base URL is the proxy plus base_path; it stands for the
-        # upstream URL, so that is the prefix to strip.
-        base_path = spec.base_path.rstrip("/")
-        if mapping.strip_prefix and mapping.strip_prefix != base_path:
-            raise ConfigError(
-                f"provider.path_mapping.strip_prefix: privyx run strips the agent "
-                f"base_path ({base_path or '/'}); remove strip_prefix or change base_path"
-            )
-        mapping.strip_prefix = base_path
     native_endpoint = agent.endpoint(replace(context, environment={**inherited, **custom}))
     if native_endpoint is not None:
         key = native_endpoint.origin.removeprefix("environment ")
@@ -276,6 +266,17 @@ def build_launch_plan(
             else "agent endpoint"
         )
         _follow_endpoint(spec, settings, provenance, native_endpoint, credentials, label=label)
+    mapping = settings.provider.path_mapping
+    if mapping.mode == "prefix":
+        # The tool's base URL is the proxy plus base_path; it stands for the
+        # upstream URL, so that is the prefix to strip.
+        base_path = spec.base_path.rstrip("/")
+        if mapping.strip_prefix and mapping.strip_prefix != base_path:
+            raise ConfigError(
+                f"provider.path_mapping.strip_prefix: privyx run strips the agent "
+                f"base_path ({base_path or '/'}); remove strip_prefix or change base_path"
+            )
+        mapping.strip_prefix = base_path
     for key in env_vars:
         env_sources[key] = (
             "CLI" if key in extra_env_vars else provenance.get(prefix + "env_vars", "defaults")

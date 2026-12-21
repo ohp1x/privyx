@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- **CLI:** `privyx run codex` now preserves the base URL path of the active Codex provider, including custom providers, without requiring a path mapping
+
 ## [0.4.10] - 2026-12-22
 
 ### Added

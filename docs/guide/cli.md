@@ -146,8 +146,8 @@ destination.
 A derived destination is refused if Privyx would send its own configured API
 key or nonempty configured provider headers to it: set `--upstream` explicitly
 to confirm that destination. Custom header names can also carry credentials.
-Its path must match the profile's `base_path`, because transparent mode forwards the
-agent's original paths without translating a prefix. A mismatch fails before
+Except for [Codex](#codex), the endpoint path must match the profile's
+`base_path` under the default mapping. A mismatch fails before
 launch with a hint to set `provider.path_mapping.mode: prefix`, which keeps the
 endpoint's path, or to configure `base_path` and matching `proxy.routes`.
 `--dry-run` shows the native endpoint and its source, including when an
@@ -187,7 +187,15 @@ arguments. `openai_base_url` applies to codex's built-in `openai`
 provider. When codex's config selects a `model_provider` of your own, Privyx
 also points that provider's `base_url` at the proxy, for this launch only; the
 provider keeps its headers and authentication. Unless you set an upstream,
-Privyx forwards to the provider's own `base_url`, which must end in `/v1`.
+Privyx follows the selected provider's `base_url` or the built-in OpenAI
+provider's `openai_base_url`. Defining a provider alone does not select it.
+
+If this URL's path differs from the local `base_path`, Privyx automatically
+uses prefix mapping unless you explicitly set `provider.path_mapping.mode`.
+For example, with a base URL of `https://router.example.com/api/v1`, Privyx
+masks `/v1/responses` locally and forwards it to `/api/v1/responses`.
+An explicit `origin` still rejects a mismatch.
+
 Privyx reads `/etc/codex/config.toml`, `$CODEX_HOME/config.toml`, a `-p`
 profile, and `-c` overrides; a provider set only in a project's
 `.codex/config.toml` is not detected. Provider detection uses the child's
