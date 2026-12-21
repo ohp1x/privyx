@@ -236,9 +236,28 @@ profiles, and local result summaries outside the repository, for example in `/tm
 and vault diagnostics. Timing thresholds are not CI gates; detection corpus,
 reference-equivalence, and batch/stream restore tests remain the release checks.
 
-The benchmark does not measure concurrent proxy overhead, time to the first
+The cache benchmark does not measure concurrent proxy overhead, time to the first
 restored chunk, or growth of the cache, the token mapping, and stream buffers
 in a long session.
+
+### Synchronous audit write cost
+
+Run the audit comparison on an idle machine. Each condition receives the same
+synthetic conversation with a warm detector cache.
+
+```bash
+uv run python scripts/benchmark_audit.py --size-kb 4 --iterations 40 --output /tmp/privyx-audit.json
+```
+
+The benchmark compares disabled writes, an in-memory stream, a real temporary
+file, and a simulated slow memory stream with a 1 ms sleep per write. The file
+uses the normal audit write and flush path without fsync. Batches contain one
+or four requests. Latency runs from batch dispatch to each response, including
+time queued behind synchronous writes. Throughput divides completed requests
+by elapsed wall time across all batches. Every mock exchange checks masking and
+restoration. Counts cover emitted audit events and observed write failures
+during measurement. Setup, warmup and cleanup are outside the timer. The
+benchmark never rereads the audit log.
 
 ## End-to-end: a real agent (`make e2e`)
 

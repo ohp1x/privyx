@@ -8,11 +8,16 @@ from pathlib import Path
 import pytest
 
 
-@pytest.mark.parametrize("paired", [False, True])
-async def test_request_baseline(monkeypatch, tmp_path, paired):
+@pytest.fixture(autouse=True)
+def benchmark_environment(monkeypatch):
     monkeypatch.syspath_prepend(str(Path(__file__).parents[2] / "scripts"))
     bench = importlib.import_module("benchmark_requests")
     monkeypatch.setattr(bench, "git", lambda *args: "")
+
+
+@pytest.mark.parametrize("paired", [False, True])
+async def test_request_baseline(tmp_path, paired):
+    bench = importlib.import_module("benchmark_requests")
     output = tmp_path / "report.json"
     await bench.main(
         Namespace(size_kb=1, iterations=1, paired_patterns=paired, profile_dir=None, output=output)
@@ -36,8 +41,49 @@ async def test_request_baseline(monkeypatch, tmp_path, paired):
                     assert entry[mode]["request_ms"]["p95"] == entry[mode]["request_ms"]["p50"]
 
 
-def test_wrong_fixture_count_is_rejected(monkeypatch):
-    monkeypatch.syspath_prepend(str(Path(__file__).parents[2] / "scripts"))
+def test_wrong_fixture_count_is_rejected():
     bench = importlib.import_module("benchmark_requests")
     with pytest.raises(ValueError, match="fixture counts"):
         bench.validate_counts({"plain text": None}, {"API_KEY": 1, "SECRET": 0})
+
+
+async def test_audit_benchmark(monkeypatch, tmp_path):
+    bench = importlib.import_module("benchmark_audit")
+    output = tmp_path / "report.json"
+    await bench.main(Namespace(size_kb=1, iterations=4, output=output))
+    rows = json.loads(output.read_text())["workloads"]["conversation"]["conditions"]
+    assert {(r["concurrency"], r["condition"]) for r in rows} == {
+        (c, mode) for c in (1, 4) for mode in ("disabled", "memory", "file", "slow")
+    }
+    for row in rows:
+        assert row["events_by_name"]["proxy.request"] == 4
+        if row["condition"] == "slow" and row["concurrency"] == 4:
+            # All four requests arrive together and share the synchronous writer.
+            assert row["request_ms"]["p95"] >= row["events"]
+        assert row["write_failures"] == 0
+        assert row["close_failures"] == []
+        assert row["peak_concurrency"] == row["concurrency"]
+        assert len(row["request_ms"]["samples"]) == 4
+        assert row["requests_per_second"] == 4 / row["wall_seconds"]
+
+    def fail_write(self, text):
+        raise OSError("synthetic write failure")
+
+    monkeypatch.setattr(bench.SlowMemory, "write", fail_write)
+    failed = await bench.measure(bench._claude_code_body(1, "benchmark"), "slow", 4, 4)
+    assert failed["write_failures"] == failed["events"] > 0
+
+
+def test_audit_writer_close_failures_are_reported():
+    bench = importlib.import_module("benchmark_audit")
+
+    class Broken:
+        def flush(self):
+            raise OSError("full")
+
+        def close(self):
+            raise OSError("closed")
+
+    failures = []
+    bench.close_writer(Broken(), failures)
+    assert failures == ["flush: full", "close: closed"]
