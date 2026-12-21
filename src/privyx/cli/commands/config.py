@@ -319,9 +319,12 @@ def trust() -> None:
 @config.command("lint")
 @click.argument("text", required=False)
 @click.option("--stdin", "use_stdin", is_flag=True, help="Read text from stdin")
+@click.option("--expect", metavar="VALUE", help="Check every literal VALUE in the input")
 @json_option
-def lint(text: str | None, use_stdin: bool, as_json: bool) -> None:
+def lint(text: str | None, use_stdin: bool, expect: str | None, as_json: bool) -> None:
     """Show spellings of your terms and built-in values that are not masked.
+
+    --expect checks each literal occurrence in TEXT or stdin without adding it to the detector.
 
     Each term in the config is tried in other spellings (DB_JOHN, JOHN__SMITH,
     john%20smith, zero-width and fullwidth characters), and a few fake built-in
@@ -337,11 +340,19 @@ def lint(text: str | None, use_stdin: bool, as_json: bool) -> None:
 
     if text is not None and use_stdin:
         raise click.UsageError("Provide text or use --stdin, not both")
+    if expect is not None and not expect:
+        raise click.UsageError("--expect VALUE must not be empty")
+    if expect is not None and text is None and not use_stdin:
+        raise click.UsageError("--expect requires TEXT or --stdin")
     input_text = sys.stdin.read() if use_stdin else text
+    if expect is not None and expect not in (input_text or ""):
+        raise click.UsageError("--expect VALUE was not found in the input")
     if input_text is not None:
         try:
             with report_diagnostics() if as_json else nullcontext():
-                text_found = cast(_TextLint, asyncio.run(Privyx().diagnostics.lint(input_text)))
+                text_found = cast(
+                    _TextLint, asyncio.run(Privyx().diagnostics.lint(input_text, expect))
+                )
         except PrivyxError as exc:
             fail(exc)
         if as_json:

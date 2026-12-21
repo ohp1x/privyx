@@ -63,13 +63,13 @@ class Diagnostics:
             return [Checked("configuration", False, f"{type(exc).__name__}: {exc}")]
         return _doctor(settings, self._app)
 
-    async def lint(self, text: str | None = None) -> Lint | TextLint:
+    async def lint(self, text: str | None = None, expect: str | None = None) -> Lint | TextLint:
         """The spellings of the configured terms, and built-in values, that are not masked.
 
         Raises:
             ConfigError: If the settings cannot be read.
         """
-        return await (_lint(self._app) if text is None else _lint_text(self._app, text))
+        return await (_lint(self._app) if text is None else _lint_text(self._app, text, expect))
 
 
 def _doctor(settings: Settings, app: Privyx) -> list[Checked]:
@@ -772,7 +772,7 @@ async def _lint(app: Privyx) -> Lint:
     return Lint(warnings, unchecked, list(checked), advice, len(probes), len(terms), samples)
 
 
-async def _lint_text(app: Privyx, text: str) -> TextLint:
+async def _lint_text(app: Privyx, text: str, expect: str | None = None) -> TextLint:
     """Check configured terms in TEXT through the normal detector and policy."""
     from privyx.app._build import build_detector, build_policy
     from privyx.app._plugins import load_plugins
@@ -832,6 +832,23 @@ async def _lint_text(app: Privyx, text: str) -> TextLint:
                             "detector or policy left sensitive characters unmasked",
                         )
                     )
+    if expect is not None:
+        for match in re.finditer(re.escape(expect), text):
+            start, end = match.span()
+            covered = {
+                i for span in masked for i in range(max(start, span.start), min(end, span.end))
+            }
+            if len(covered) < end - start and ("EXPECTED", start, end) not in seen:
+                findings.append(
+                    TextFinding(
+                        "EXPECTED",
+                        start,
+                        end,
+                        "partly" if covered else "missed",
+                        "detector or policy left sensitive characters unmasked",
+                    )
+                )
+                seen.add(("EXPECTED", start, end))
     findings.sort(key=lambda item: (item.start, item.end, item.entity))
     return TextLint(findings)
 
