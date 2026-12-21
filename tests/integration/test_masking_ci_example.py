@@ -37,7 +37,7 @@ def run_example(example: Path, *args: str) -> subprocess.CompletedProcess[str]:
 def test_masking_ci_example_runs(example: Path) -> None:
     result = run_example(example)
     assert result.returncode == 0
-    assert "4 passed" in result.stdout
+    assert "5 passed" in result.stdout
 
 
 @pytest.mark.parametrize(
@@ -71,3 +71,34 @@ def test_masking_ci_example_reports_safe_failures(example: Path, constant: str |
             pytest.fail("example exposed input or raw CLI diagnostics", pytrace=False)
     assert result.returncode == 1
     assert f"unicode-offsets: {message}" in output
+
+
+@pytest.mark.parametrize(
+    ("setup", "message"),
+    [
+        ('monkeypatch.setenv("PATH", "")', "could not write fixture or start Privyx"),
+        ('(tmp_path / "mail fixture.txt").mkdir()', "could not write fixture or start Privyx"),
+        (
+            'def timeout(args, **kwargs):\n'
+            '        raise subprocess.TimeoutExpired(args, 30)\n'
+            '    monkeypatch.setattr(subprocess, "run", timeout)',
+            "Privyx timed out",
+        ),
+    ],
+    ids=["missing-executable", "write-failure", "timeout"],
+)
+def test_file_fixture_reports_safe_failures(example: Path, setup: str, message: str) -> None:
+    (example / "conftest.py").write_text(
+        "import subprocess\n"
+        "import pytest\n\n"
+        "@pytest.fixture(autouse=True)\n"
+        "def fail_fixture(monkeypatch, tmp_path):\n"
+        f"    {setup}\n",
+        encoding="utf-8",
+    )
+    result = run_example(example, "-k", "test_lint_fixture_file")
+    output = result.stdout + result.stderr
+    if any(hidden in output for hidden in ("ana@example.com", "😀", "--expect", "Traceback")):
+        pytest.fail("file fixture exposed input or command arguments", pytrace=False)
+    assert result.returncode == 1
+    assert f"file fixture: {message}" in output

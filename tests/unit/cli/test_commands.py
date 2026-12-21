@@ -464,6 +464,48 @@ def test_lint_text_stdin_clean_and_unicode_offsets(runner: CliRunner, tmp_path: 
     assert "Checked" in no_input.output
 
 
+def test_lint_file_matches_stdin_and_supports_paths_with_spaces(
+    runner: CliRunner, tmp_path: Path
+) -> None:
+    config = tmp_path / "c.yaml"
+    config.write_text(
+        "detectors:\n  regex:\n    builtins: false\n    terms: {}\n"
+        "    patterns:\n      EMAIL: '[^ ]+@[^ ]+'\n",
+        encoding="utf-8",
+    )
+    source = tmp_path / "input with spaces.txt"
+    fixture = "😀\nmail john"
+    source.write_bytes(fixture.encode("utf-8"))
+    args = ["-c", str(config), "config", "lint", "--expect", "john", "--json"]
+    from_file = runner.invoke(cli, [*args, "--file", str(source)])
+    from_stdin = runner.invoke(cli, [*args, "--stdin"], input=fixture)
+    assert from_file.exit_code == from_stdin.exit_code == 1
+    assert from_file.stdout == from_stdin.stdout
+    assert json.loads(from_file.stdout)["findings"][0]["start"] == fixture.index("john")
+    assert "john" not in from_file.stdout
+
+
+def test_lint_file_empty_missing_invalid_and_conflicting_sources(
+    runner: CliRunner, tmp_path: Path
+) -> None:
+    empty = tmp_path / "empty.txt"
+    empty.write_text("", encoding="utf-8")
+    result = runner.invoke(cli, ["config", "lint", "--file", str(empty), "--json"])
+    assert result.exit_code == 0 and json.loads(result.stdout) == {"findings": [], "leaks": 0}
+
+    missing = runner.invoke(cli, ["config", "lint", "--file", str(tmp_path / "missing.txt")])
+    assert missing.exit_code == 2 and "--file" in missing.stderr
+    invalid = tmp_path / "invalid.txt"
+    invalid.write_bytes(b"sensitive fixture\xff")
+    result = runner.invoke(cli, ["config", "lint", "--file", str(invalid), "--json"])
+    assert result.exit_code == 2 and "--file" in result.stderr
+    assert result.stdout == "" and "sensitive fixture" not in result.stderr
+
+    for sources in (["", "--stdin"], ["", "--file", str(empty)], ["--stdin", "--file", str(empty)]):
+        conflict = runner.invoke(cli, ["config", "lint", *sources])
+        assert conflict.exit_code == 2 and "exactly one" in conflict.stderr
+
+
 def test_lint_expect_checks_literal_occurrences_without_exposing_value(
     runner: CliRunner, tmp_path: Path
 ) -> None:
