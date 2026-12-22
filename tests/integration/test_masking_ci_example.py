@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
@@ -38,6 +39,15 @@ def test_masking_ci_example_runs(example: Path) -> None:
     result = run_example(example)
     assert result.returncode == 0
     assert "5 passed" in result.stdout
+
+
+def test_documented_expect_file_example(example: Path) -> None:
+    guide = (EXAMPLE.parents[1] / "docs/guide/examples.md").read_text(encoding="utf-8")
+    section = guide.split("### Check a list of literals with the current checkout", 1)[1]
+    script = section.split("```sh\n", 1)[1].split("\n```", 1)[0]
+    result = subprocess.run(["sh", "-ec", script], cwd=example, capture_output=True, text=True)
+    assert result.returncode == 0
+    assert json.loads(result.stdout) == {"findings": [], "leaks": 0}
 
 
 @pytest.mark.parametrize(

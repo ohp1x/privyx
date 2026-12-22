@@ -199,6 +199,16 @@ The example compares the output of `privyx detect --stdin --json` after policy.
 Use an integration test with a mock upstream to verify the request payload
 sent by your application or proxy.
 
+### Check a list of literals with the current checkout
+
+With the current checkout installed, a CI job can use a synthetic prompt and a UTF-8 JSON list. Run the following in a fresh job directory containing the example's `privyx.yaml`. A missed or partially masked occurrence fails the job.
+
+```sh
+printf '%s\n' 'apollo mail ana@example.com' > prompt.txt
+printf '%s\n' '["apollo", "ana@example.com"]' > expected.json
+privyx -c privyx.yaml config lint --file prompt.txt --expect-file expected.json --json
+```
+
 ## Configuration recipes
 
 These files ship in the repository's

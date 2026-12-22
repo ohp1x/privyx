@@ -63,7 +63,9 @@ class Diagnostics:
             return [Checked("configuration", False, f"{type(exc).__name__}: {exc}")]
         return _doctor(settings, self._app)
 
-    async def lint(self, text: str | None = None, expect: str | None = None) -> Lint | TextLint:
+    async def lint(
+        self, text: str | None = None, expect: str | list[str] | None = None
+    ) -> Lint | TextLint:
         """The spellings of the configured terms, and built-in values, that are not masked.
 
         Raises:
@@ -772,7 +774,7 @@ async def _lint(app: Privyx) -> Lint:
     return Lint(warnings, unchecked, list(checked), advice, len(probes), len(terms), samples)
 
 
-async def _lint_text(app: Privyx, text: str, expect: str | None = None) -> TextLint:
+async def _lint_text(app: Privyx, text: str, expect: str | list[str] | None = None) -> TextLint:
     """Check configured terms in TEXT through the normal detector and policy."""
     from privyx.app._build import build_detector, build_policy
     from privyx.app._plugins import load_plugins
@@ -832,10 +834,10 @@ async def _lint_text(app: Privyx, text: str, expect: str | None = None) -> TextL
                             "detector or policy left sensitive characters unmasked",
                         )
                     )
-    if expect is not None:
+    for literal in ([expect] if isinstance(expect, str) else expect or []):
         offset = 0
-        while (start := text.find(expect, offset)) != -1:
-            end = start + len(expect)
+        while (start := text.find(literal, offset)) != -1:
+            end = start + len(literal)
             offset = start + 1
             covered = {
                 i for span in masked for i in range(max(start, span.start), min(end, span.end))
