@@ -1,0 +1,12 @@
+{"id": "id-01", "language": "id", "group": "known", "text": "Hubungi ⟦ORG:PT Kabut Émbun⟧."}
+{"id": "id-02", "language": "id", "group": "known", "text": "Vendor: ⟦ORG:Koperasi Rona Pagi⟧."}
+{"id": "id-03", "language": "id", "group": "unseen", "text": "Kontrak dengan ⟦ORG:CV Awan Ungu⟧."}
+{"id": "id-04", "language": "id", "group": "unseen", "text": "Tagih ⟦ORG:Yayasan Ranting Biru⟧."}
+{"id": "id-05", "language": "id", "group": "code", "text": "class PengolahAwan: pass"}
+{"id": "id-06", "language": "id", "group": "log", "text": "INFO tahap=validasi status=selesai"}
+{"id": "en-01", "language": "en", "group": "known", "text": "Invoice ⟦ORG:Café Finch Ltd⟧."}
+{"id": "en-02", "language": "en", "group": "known", "text": "Contact ⟦ORG:Lumen Vale Studio⟧."}
+{"id": "en-03", "language": "en", "group": "unseen", "text": "Approved by ⟦ORG:Silver Wren Works⟧."}
+{"id": "en-04", "language": "en", "group": "unseen", "text": "Supplier: ⟦ORG:Amber Fern Group⟧."}
+{"id": "en-05", "language": "en", "group": "code", "text": "class SilverParser: pass"}
+{"id": "en-06", "language": "en", "group": "log", "text": "INFO stage=Billing status=ready"}

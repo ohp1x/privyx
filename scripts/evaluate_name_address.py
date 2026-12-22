@@ -27,8 +27,10 @@ from privyx.token import FormatCodec
 from privyx.vaults import MemoryVault
 
 CORPUS = Path(__file__).resolve().parents[1] / "tests/unit/detectors/name_address_corpus.jsonl"
+ORG_CORPUS = CORPUS.with_name("organization_corpus.jsonl")
+ORG_TERMS = ["PT Kabut Émbun", "Koperasi Rona Pagi", "Café Finch Ltd", "Lumen Vale Studio"]
 ENTITIES = ("PERSON", "POSTAL_ADDRESS")
-LABEL = re.compile(r"⟦(PERSON|POSTAL_ADDRESS):([^⟦⟧]+)⟧")
+LABEL = re.compile(r"⟦(PERSON|POSTAL_ADDRESS|ORG):([^⟦⟧]+)⟧")
 PRESIDIO_MODEL = "en_core_web_sm"
 # Presidio's generic LOCATION findings are candidate addresses.
 ENTITY_MAP = {"LOCATION": "POSTAL_ADDRESS"}
@@ -43,9 +45,10 @@ class Case:
     text: str
     labels: Spans
     case_id: str
+    group: str = ""
 
 
-def parse_case(case_id: str, language: str, marked_text: str) -> Case:
+def parse_case(case_id: str, language: str, marked_text: str, group: str = "") -> Case:
     """Remove inline labels and keep half-open character offsets."""
     text = ""
     labels = set()
@@ -59,14 +62,14 @@ def parse_case(case_id: str, language: str, marked_text: str) -> Case:
     text += marked_text[last:]
     if "⟦" in text or "⟧" in text:
         raise ValueError(f"Invalid label in {case_id}")
-    return Case(language, text, labels, case_id)
+    return Case(language, text, labels, case_id, group)
 
 
 def load_cases(raw: bytes) -> list[Case]:
     cases = []
     for line in raw.splitlines():
         row = json.loads(line)
-        cases.append(parse_case(row["id"], row["language"], row["text"]))
+        cases.append(parse_case(row["id"], row["language"], row["text"], row.get("group", "")))
     return cases
 
 
@@ -207,7 +210,7 @@ class MaskingGroup:
 
 
 async def evaluate_masking(
-    detector: Detector, policy: Policy, cases: list[Case]
+    detector: Detector, policy: Policy, cases: list[Case], entities: tuple[str, ...] = ENTITIES
 ) -> list[dict[str, Any]]:
     """Observe both stages of the same exchange and score the captured upstream message."""
     observed = ObservedDetector(detector)
@@ -250,7 +253,7 @@ async def evaluate_masking(
                 and reply.body is not None
                 and json.loads(reply.body)["choices"][0]["message"]["content"] == case.text
             )
-            for entity in ENTITIES:
+            for entity in entities:
                 group = groups[case.language, entity]
                 group.record(case, entity, observed.spans, operator.spans, visible)
                 if not restored:
@@ -275,9 +278,14 @@ def main() -> None:
         metavar="ENTITY",
         help="also measure the proxy round trip, optionally masking only the listed types",
     )
+    parser.add_argument("--organizations", action="store_true", help="measure organization masking")
     args = parser.parse_args()
+    if args.organizations and args.masking is not None:
+        parser.error("--organizations already measures masking with the default policy")
 
     detectors: list[Detector] = [RegexDetector(cache=False)]
+    if args.organizations:
+        detectors.append(RegexDetector(cache=False, terms={"ORG": ORG_TERMS}))
     packages = {name: version(name) for name in ("privyx", "pydantic")}
     if args.presidio:
         # Presidio attempts to download missing models. Require a local model package first.
@@ -293,16 +301,32 @@ def main() -> None:
             PresidioDetector(
                 language="en",
                 model=PRESIDIO_MODEL,
-                entities=["PERSON", "LOCATION"],
+                entities=["ORGANIZATION"] if args.organizations else ["PERSON", "LOCATION"],
                 score_threshold=0.35,
                 cache=False,
             )
         )
 
-    raw = CORPUS.read_bytes()
+    raw = (ORG_CORPUS if args.organizations else CORPUS).read_bytes()
     cases = load_cases(raw)
     runs = []
     for detector in detectors:
+        if args.organizations:
+            rows = []
+            for group in sorted({case.group for case in cases}):
+                subset = [case for case in cases if case.group == group]
+                for row in asyncio.run(
+                    evaluate_masking(detector, DefaultPolicy(), subset, ("ORG",))
+                ):
+                    counts = row["before_policy"]
+                    rows.append({**row, "group": group, "labels": counts["tp"] + counts["fn"]})
+            name = (
+                "explicit_terms"
+                if isinstance(detector, RegexDetector) and detector.options.terms
+                else detector.name
+            )
+            runs.append({"detector": name, "masking": rows})
+            continue
         run = {
             "detector": detector.name,
             "options": detector.options.model_dump(mode="json"),
