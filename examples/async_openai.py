@@ -196,15 +196,21 @@ async def sdk_client_in_memory(
                 yield client
 
 
-async def main(*, no_server: bool = False) -> None:
+async def main(*, no_server: bool = False, parse: bool = False) -> None:
     open_client = sdk_client_in_memory if no_server else sdk_client
     async with open_client() as client:
-        reply = await client.chat.completions.create(
-            model=MODEL, messages=[{"role": "user", "content": json.dumps(CONTACT)}]
-        )
-        restored = reply.choices[0].message.content
-        assert restored is not None
-        contact = Contact.model_validate_json(restored, strict=True)
+        messages = [{"role": "user", "content": json.dumps(CONTACT)}]
+        if parse:
+            parsed = await client.chat.completions.parse(
+                model=MODEL, messages=messages, response_format=Contact
+            )
+            contact = parsed.choices[0].message.parsed
+            assert contact is not None
+        else:
+            reply = await client.chat.completions.create(model=MODEL, messages=messages)
+            restored = reply.choices[0].message.content
+            assert restored is not None
+            contact = Contact.model_validate_json(restored, strict=True)
         assert contact.model_dump() == CONTACT
         print(f"Validated contact: {contact.email}")
 
@@ -224,4 +230,5 @@ async def main(*, no_server: bool = False) -> None:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--no-server", action="store_true", help="run without a listening socket")
-    asyncio.run(main(no_server=parser.parse_args().no_server))
+    parser.add_argument("--parse", action="store_true", help="validate the reply with the SDK")
+    asyncio.run(main(**vars(parser.parse_args())))

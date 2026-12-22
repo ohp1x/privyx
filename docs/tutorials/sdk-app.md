@@ -385,9 +385,32 @@ restored JSON before `model_validate_json` checks the email, integer, and
 boolean fields. It also receives the original address in the stream when the
 mock splits its placeholder across SSE events.
 
+### Validate a structured reply with the SDK
+
+```bash
+uv run --extra providers python examples/async_openai.py --no-server --parse
+```
+
+Tested with OpenAI Python 3.73.0 and Pydantic 2.14.4, this example passes
+`response_format=Contact` to `await client.chat.completions.parse(...)`.
+The mock provider receives the SDK's JSON schema and echoes the email
+placeholder without enforcing the schema. Privyx
+restores the response before the SDK validates it, so
+`reply.choices[0].message.parsed` contains the original email. An invalid
+contact raises Pydantic's `ValidationError`.
+
+The raw placeholder fails the pattern on the `email` field. A provider that
+enforces this pattern cannot echo the placeholder unchanged. This example
+verifies only that restoration precedes SDK validation.
+
+This option requires an SDK exposing `chat.completions.parse`. On older
+versions run the example with `--no-server` alone for explicit validation. The parse example
+covers a completed Chat Completions reply. Its streaming request uses
+`create(stream=True)` separately.
+
 ### With a loopback server
 
-The command above runs Uvicorn on an ephemeral loopback port. The outer
+Running the example without `--no-server` starts Uvicorn on an ephemeral loopback port. The outer
 context closes the SDK client and then shuts down the server. The ASGI lifespan
 owns the Privyx engine, pipeline, and upstream HTTP client.
 

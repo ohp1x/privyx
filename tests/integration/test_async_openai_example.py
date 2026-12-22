@@ -79,13 +79,25 @@ class HeldStream:
         return response
 
 
-async def test_concurrent_replies_are_restored_before_validation(sdk_client) -> None:
+@pytest.mark.parametrize(
+    ("sdk_client", "parse"),
+    [("loopback", False), ("in-memory", False), ("in-memory", True)],
+    indirect=["sdk_client"],
+)
+async def test_concurrent_replies_are_restored_before_validation(sdk_client, parse) -> None:
     originals = [example.CONTACT, {"email": "bob@example.com", "id": 2, "active": False}]
     masked: list[dict[str, str | int | bool]] = []
     both_arrived = asyncio.Event()
 
     async def upstream(request: httpx.Request) -> httpx.Response:
         assert all(contact["email"].encode() not in request.content for contact in originals)
+        if parse:
+            schema = example.Contact.model_json_schema()
+            schema["additionalProperties"] = False
+            assert json.loads(request.content)["response_format"] == {
+                "type": "json_schema",
+                "json_schema": {"name": "Contact", "strict": True, "schema": schema},
+            }
         masked.append(json.loads(json.loads(request.content)["messages"][0]["content"]))
         if len(masked) == len(originals):
             both_arrived.set()
@@ -93,8 +105,17 @@ async def test_concurrent_replies_are_restored_before_validation(sdk_client) -> 
         return await example.mock_upstream(request)
 
     async with sdk_client(upstream) as client:
+        if parse and not hasattr(client.chat.completions, "parse"):
+            pytest.skip("SDK lacks chat.completions.parse")
 
         async def contact_for(contact: dict[str, str | int | bool]) -> dict[str, str | int | bool]:
+            if parse:
+                reply = await client.chat.completions.parse(
+                    model=example.MODEL,
+                    messages=[{"role": "user", "content": json.dumps(contact)}],
+                    response_format=example.Contact,
+                )
+                return reply.choices[0].message.parsed.model_dump()
             reply = await client.chat.completions.create(
                 model=example.MODEL, messages=[{"role": "user", "content": json.dumps(contact)}]
             )
@@ -265,3 +286,31 @@ async def test_in_memory_transport_refuses_other_routes() -> None:
         with pytest.raises(openai.APIStatusError) as error:
             await client.get("/chat/completions", cast_to=object)
         assert error.value.status_code == 405
+
+
+@pytest.mark.usefixtures("no_network")
+async def test_parse_reports_invalid_reply_and_unsupported_schema() -> None:
+    calls = 0
+
+    async def invalid_reply(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        response = (await example.mock_upstream(request)).json()
+        response["choices"][0]["message"]["content"] = "{}"
+        return httpx.Response(200, json=response)
+
+    async with example.sdk_client_in_memory(invalid_reply) as client:
+        if not hasattr(client.chat.completions, "parse"):
+            pytest.skip("SDK lacks chat.completions.parse")
+        messages = [{"role": "user", "content": json.dumps(example.CONTACT)}]
+        with pytest.raises(TypeError):
+            await client.chat.completions.parse(
+                model=example.MODEL, messages=messages, response_format=str
+            )
+        assert calls == 0
+        with pytest.raises(ValidationError) as error:
+            await client.chat.completions.parse(
+                model=example.MODEL, messages=messages, response_format=example.Contact
+            )
+        assert {e["loc"] for e in error.value.errors()} == {("email",), ("id",), ("active",)}
+        assert calls == 1
