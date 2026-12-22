@@ -13,18 +13,6 @@ import click
 from privyx.cli._options import fail, json_option, report_diagnostics
 
 
-class _TextFinding(Protocol):
-    entity: str
-    start: int
-    end: int
-    state: str
-    reason: str
-
-
-class _TextLint(Protocol):
-    findings: list[_TextFinding]
-
-
 class _ConfigLint(Protocol):
     checked: list[str]
     unchecked: list[str]
@@ -316,7 +304,27 @@ def trust() -> None:
         click.echo(f"Trusted {trusted}")
 
 
-@config.command("lint")
+class _LintCommand(click.Command):
+    def parse_args(self, ctx: click.Context, args: list[str]) -> list[str]:
+        private = False
+        tokens = iter(args)
+        for arg in tokens:
+            if arg == "--":
+                break
+            if arg == "--expect-file" or arg.startswith("--expect-file="):
+                private = True
+                break
+            if arg in ("--file", "--expect"):
+                next(tokens, None)
+        try:
+            return super().parse_args(ctx, args)
+        except click.UsageError:
+            if private:
+                raise click.UsageError("Invalid lint arguments", ctx) from None
+            raise
+
+
+@config.command("lint", cls=_LintCommand)
 @click.argument("text", required=False)
 @click.option("--stdin", "use_stdin", is_flag=True, help="Read text from stdin")
 @click.option(
@@ -324,12 +332,16 @@ def trust() -> None:
     help="Read text from a UTF-8 file",
 )
 @click.option("--expect", metavar="VALUE", help="Check every literal VALUE in the input")
+@click.option(
+    "--expect-file", type=click.Path(path_type=Path), help="Read literals from a UTF-8 JSON array"
+)
 @json_option
 def lint(
     text: str | None,
     use_stdin: bool,
     file_path: Path | None,
     expect: str | None,
+    expect_file: Path | None,
     as_json: bool,
 ) -> None:
     """Show spellings of your terms and built-in values that are not masked.
@@ -346,10 +358,15 @@ def lint(
     import asyncio
 
     from privyx.app import Privyx
+    from privyx.cli._private_lint import lint_findings, private_lint
     from privyx.core import PrivyxError
 
     if sum((text is not None, use_stdin, file_path is not None)) > 1:
         raise click.UsageError("Provide exactly one of TEXT, --stdin, or --file")
+    if expect_file is not None and expect is not None:
+        raise click.UsageError("Choose one of --expect or --expect-file")
+    if expect_file is not None and text is None and not use_stdin and file_path is None:
+        raise click.UsageError("--expect-file requires TEXT, --stdin, or --file")
     if expect is not None and not expect:
         raise click.UsageError("--expect VALUE must not be empty")
     if expect is not None and text is None and not use_stdin and file_path is None:
@@ -361,42 +378,56 @@ def lint(
         except (OSError, UnicodeDecodeError) as exc:
             raise click.UsageError("Cannot read --file as UTF-8 text") from exc
     else:
-        input_text = sys.stdin.read() if use_stdin else text
+        try:
+            input_text = sys.stdin.read() if use_stdin else text
+        except (OSError, UnicodeError):
+            if expect_file is not None:
+                raise click.UsageError("Cannot read --stdin as text") from None
+            raise
     if expect is not None and expect not in (input_text or ""):
         raise click.UsageError("--expect VALUE was not found in the input")
-    if input_text is not None:
+    if expect_file is not None:
+        try:
+            values = json.loads(expect_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError, RecursionError):
+            raise click.UsageError("Cannot read --expect-file as UTF-8 JSON") from None
+        if not isinstance(values, list) or not values or not all(
+            isinstance(value, str) and value for value in values
+        ):
+            raise click.UsageError("--expect-file requires a nonempty array of nonempty strings")
+        literals = list(dict.fromkeys(values))
+        if any(value not in (input_text or "") for value in literals):
+            raise click.UsageError("An --expect-file value was not found in the input")
+        assert input_text is not None
+        try:
+            findings = private_lint(input_text, literals)
+        except Exception:
+            raise click.ClickException("Could not check the input") from None
+    elif input_text is not None:
         try:
             with report_diagnostics() if as_json else nullcontext():
-                text_found = cast(
-                    _TextLint, asyncio.run(Privyx().diagnostics.lint(input_text, expect))
-                )
+                findings = lint_findings(input_text, expect)
         except PrivyxError as exc:
             fail(exc)
+    if input_text is not None:
         if as_json:
-            findings = [
-                {
-                    "entity": f.entity,
-                    "start": f.start,
-                    "end": f.end,
-                    "state": f.state,
-                    "reason": f.reason,
-                }
-                for f in text_found.findings
-            ]
             click.echo(json.dumps({"findings": findings, "leaks": len(findings)}, indent=2))
         else:
-            for finding in text_found.findings:
+            for finding in findings:
+                start, end = finding["start"], finding["end"]
+                sample = (
+                    f"{input_text[start:end]!r}  " if expect_file is None else ""
+                )
                 click.echo(
-                    f"  {finding.start}:{finding.end}  {finding.state:<7} "
-                    f"{finding.entity:<14} {input_text[finding.start : finding.end]!r}  "
-                    f"{finding.reason}"
+                    f"  {start}:{end}  {finding['state']:<7} "
+                    f"{finding['entity']:<14} {sample}{finding['reason']}"
                 )
             click.echo(
                 "No leaks found."
-                if not text_found.findings
-                else f"Found {len(text_found.findings)} leak(s)."
+                if not findings
+                else f"Found {len(findings)} leak(s)."
             )
-        sys.exit(1 if text_found.findings else 0)
+        sys.exit(1 if findings else 0)
     try:
         with report_diagnostics() if as_json else nullcontext():
             found = cast(_ConfigLint, asyncio.run(Privyx().diagnostics.lint()))

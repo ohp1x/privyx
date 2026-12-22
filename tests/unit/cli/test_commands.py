@@ -629,6 +629,173 @@ def test_lint_expect_rejects_missing_source_and_empty_value(runner: CliRunner) -
     assert "secret" not in result.stderr
 
 
+def test_lint_expect_file(runner: CliRunner, tmp_path: Path) -> None:
+    config = tmp_path / "config.yaml"
+    config.write_text(
+        "detectors:\n  regex:\n    patterns: {PERSON: aba, PROJECT: xy}\n"
+        "policy:\n  type: strict\n  allowed: [PROJECT]\n", encoding="utf-8"
+    )
+    prompt = tmp_path / "prompt.txt"
+    prompt.write_text("😀ababa xyz xy", encoding="utf-8")
+    expected = tmp_path / "expected.json"
+    args = ["-c", str(config), "config", "lint", "--expect-file", str(expected)]
+    expected.write_text('["xy", "xyz", "aba", "aba", "😀"]', encoding="utf-8")
+    for options in (["--stdin"], ["--file", str(prompt)]):
+        result = runner.invoke(cli, [*args, *options, "--json"], input=prompt.read_text())
+        assert result.exit_code == 1
+        report = json.loads(result.output)
+        assert report["leaks"] == 4
+        assert [(f["start"], f["end"], f["state"]) for f in report["findings"]] == [
+            (0, 1, "missed"), (1, 4, "missed"), (3, 6, "missed"), (7, 10, "partly")
+        ]
+        plain = runner.invoke(cli, [*args, *options], input=prompt.read_text())
+        assert plain.exit_code == 1
+        for value in ("aba", "xyz", "😀"):
+            assert value not in plain.output + result.output
+    expected.write_text('["xy", "x"]')
+    assert runner.invoke(cli, [*args, "--file", str(prompt)]).exit_code == 0
+
+
+async def test_lint_list_selects_policy_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from unittest.mock import AsyncMock
+
+    from privyx.app._services import _diagnostics
+
+    select = AsyncMock(wraps=_diagnostics.select)
+    monkeypatch.setattr(_diagnostics, "select", select)
+    config = tmp_path / "config.yaml"
+    config.write_text("{}")
+    await Privyx(config=config).diagnostics.lint("first second", ["first", "second"])
+    select.assert_awaited_once()
+
+
+def test_lint_expect_file_usage_errors(runner: CliRunner, tmp_path: Path) -> None:
+    expected = tmp_path / "values"
+    args = ["config", "lint", "--expect-file", str(expected)]
+    for payload in (None, b'["private"', b'\xff', b'{}', b'[]', b'[""]', b'[1]', b'["absent"]'):
+        if payload is not None:
+            expected.write_bytes(payload)
+        result = runner.invoke(cli, [*args, "private", "--json"])
+        assert result.exit_code == 2
+        assert "private" not in result.output and "absent" not in result.output
+    expected.write_text('["private"]')
+    for extra in (
+        [], ["private", "--stdin"], ["private", "--expect", "private"], ["text", "private"]
+    ):
+        result = runner.invoke(cli, [*args, *extra])
+        assert result.exit_code == 2
+        assert "private" not in result.output
+
+
+def test_lint_expect_file_hides_diagnostic_errors(
+    runner: CliRunner, tmp_path: Path
+) -> None:
+    plugin = tmp_path / "demo.py"
+    plugin.write_text(
+        "import os\n"
+        "def setup(app):\n"
+        "    os.write(1, b'private')\n"
+        "    os.write(2, b'private')\n"
+        "    raise ValueError('private')\n"
+    )
+    config = tmp_path / "config.yaml"
+    config.write_text(f"plugins:\n  enabled: true\n  paths: [{plugin.as_posix()}]\n")
+    expected = tmp_path / "values"
+    expected.write_text('["private"]')
+    for options in ([], ["--json"]):
+        result = runner.invoke(cli, ["-c", str(config), "config", "lint",
+                                     "--expect-file", str(expected), "private", *options])
+        assert result.exit_code == 1
+        assert "Could not check the input" in result.output
+        assert "private" not in result.output
+
+
+@pytest.mark.parametrize("prefix", [["--"], ["--expect"], ["--file"]])
+def test_lint_literal_expect_file_keeps_legacy_error(runner: CliRunner, prefix: list[str]) -> None:
+    args = ["config", "lint", *prefix, "--expect-file", "one", "extra"]
+    result = runner.invoke(cli, args)
+    assert result.exit_code == 2
+    assert "unexpected extra argument" in result.output
+    assert "extra" in result.output
+
+
+def test_lint_expect_file_hides_plugin_exit(tmp_path: Path) -> None:
+    import subprocess
+    import sys
+
+    plugin = tmp_path / "demo.py"
+    plugin.write_text("def setup(app):\n    raise SystemExit('synthetic canary')\n")
+    config = tmp_path / "config.yaml"
+    config.write_text(f"plugins:\n  enabled: true\n  paths: [{plugin.as_posix()}]\n")
+    expected = tmp_path / "values"
+    expected.write_text('["synthetic canary"]')
+    args = [sys.executable, "-m", "privyx.cli.main", "-c", str(config), "config", "lint", "--stdin"]
+    for options in ([], ["--json"]):
+        for mode in (["--expect-file", str(expected)], ["--expect", "synthetic canary"]):
+            result = subprocess.run(
+                [*args, *mode, *options], input="synthetic canary",
+                capture_output=True, text=True, timeout=30,
+            )
+            assert result.returncode == 1
+            assert result.stdout == ""
+            assert ("synthetic canary" in result.stderr) == (mode[0] == "--expect")
+
+
+def test_lint_expect_file_from_project_with_privyx_module(tmp_path: Path) -> None:
+    import shutil
+    import subprocess
+    import sys
+
+    executable = shutil.which("privyx", path=str(Path(sys.executable).parent))
+    assert executable is not None
+    (tmp_path / "privyx.py").touch()
+    (tmp_path / "privyx.yaml").write_text(
+        "detectors:\n  regex:\n    builtins: false\n"
+        "presets:\n  mail:\n    detectors:\n      regex:\n        builtins: true\n"
+    )
+    (tmp_path / "expected.json").write_text('["ana@example.com"]')
+    result = subprocess.run(
+        [executable, "-c", "privyx.yaml", "--preset", "mail", "config", "lint",
+         "--stdin", "--expect-file", "expected.json", "--json"],
+        cwd=tmp_path, input="ana@example.com", capture_output=True, text=True, timeout=30,
+    )
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout) == {"findings": [], "leaks": 0}
+    assert result.stderr == ""
+
+
+def test_lint_expect_file_separates_deferred_output(tmp_path: Path) -> None:
+    import subprocess
+    import sys
+
+    plugin = tmp_path / "demo.py"
+    plugin.write_text(
+        "import atexit, ctypes, os, sys\n"
+        "def setup(app):\n"
+        "    if sys.platform.startswith('linux'):\n"
+        "        ctypes.CDLL(None).puts(b'synthetic canary')\n"
+        "    atexit.register(os.write, 1, b'synthetic canary')\n"
+        "    atexit.register(os.write, 2, b'synthetic canary')\n"
+    )
+    config = tmp_path / "config.yaml"
+    config.write_text(f"plugins:\n  enabled: true\n  paths: [{plugin.as_posix()}]\n")
+    expected = tmp_path / "values"
+    expected.write_text('["ana@example.com"]')
+    args = [sys.executable, "-m", "privyx.cli.main", "-c", str(config), "config", "lint",
+            "--stdin", "--expect-file", str(expected)]
+    for options in ([], ["--json"]):
+        result = subprocess.run([*args, *options], input="ana@example.com", capture_output=True,
+                                text=True, timeout=30)
+        assert result.returncode == 0
+        assert result.stderr == ""
+        if options:
+            assert json.loads(result.stdout) == {"findings": [], "leaks": 0}
+        else:
+            assert result.stdout == "No leaks found.\n"
+
+
 def test_lint_text_requires_one_argument(runner: CliRunner) -> None:
     result = runner.invoke(cli, ["config", "lint", "one", "two"])
     assert result.exit_code == 2
