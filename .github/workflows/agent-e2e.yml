@@ -60,6 +60,9 @@ jobs:
           if [ "$MODE" = transparent ]; then args+=(--transparent); fi
           if [ "$PERMISSION" = auto ]; then args+=(--auto); fi
           uv run python scripts/test-e2e/run.py "${args[@]}"
+      - name: Check custom Codex providers
+        if: matrix.agent == 'codex' && matrix.mode == 'run'
+        run: uv run --locked --extra dev pytest -q tests/integration/test_codex_custom_provider.py
       - uses: actions/upload-artifact@v7
         if: always()
         with:
