@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import stat
 import subprocess
+import warnings
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any
@@ -795,14 +797,42 @@ def test_config_changed_is_heard_without_the_value(home: Path) -> None:
     heard: list[ConfigChanged] = []
     app.on(ConfigChanged)(heard.append)
 
-    app.config.set("features.directive", True)
-    app.config.unset("features.directive")
+    async_actions: list[str] = []
+
+    @app.on(ConfigChanged)
+    async def record(event: ConfigChanged) -> None:
+        async_actions.append(event.action)
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always", RuntimeWarning)
+        app.config.set("features.directive", True)
+        app.config.unset("features.directive")
+    assert async_actions == []
+    assert not [warning for warning in caught if "was never awaited" in str(warning.message)]
 
     managed = str(home / ".privyx" / "settings.yaml")
-    assert [(e.key, e.file, e.action) for e in heard] == [
-        ("features.directive", managed, "set"),
-        ("features.directive", managed, "unset"),
+    assert [asdict(e) for e in heard] == [
+        {"key": "features.directive", "file": managed, "action": action}
+        for action in ("set", "unset")
     ]
+
+
+async def test_config_changed_schedules_coroutine_listeners(home: Path) -> None:
+    from privyx import Privyx
+    from privyx.events import ConfigChanged
+
+    app = Privyx()
+    actions: list[str] = []
+
+    @app.on(ConfigChanged)
+    async def record(event: ConfigChanged) -> None:
+        actions.append(event.action)
+
+    app.config.set("features.directive", True)
+    app.config.unset("features.directive")
+    assert actions == []
+    await asyncio.sleep(0)
+    assert actions == ["set", "unset"]
 
 
 def test_features_enable_and_disable_write_the_managed_settings(

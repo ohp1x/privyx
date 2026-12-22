@@ -870,9 +870,37 @@ The names `response.received`, `response.restored`, and `response.event` are res
 
 The [request listener tests](https://github.com/ohp1x/privyx/blob/main/tests/unit/proxy/test_request_events.py) exercise the masked-header and request timing examples above. The [app tests](https://github.com/ohp1x/privyx/blob/main/tests/unit/app/test_plugins.py) observe startup and shutdown, the [feature tests](https://github.com/ohp1x/privyx/blob/main/tests/unit/app/test_features.py) capture a session notification, and the [forward proxy tests](https://github.com/ohp1x/privyx/blob/main/tests/integration/test_forward_proxy.py) check forward decisions.
 
-A listener runs in place, sync or awaited, so one that does network I/O should
+With `await events.emit(event)`, each listener runs in place, so one that does network I/O should
 start a task of its own. A feature can emit notifications through
 `services.events`; they must never carry a value.
+
+Configuration writes use synchronous notification. Use a regular function in a
+configuration script when the listener must run before `set` or `unset` returns.
+The event carries the action, key and file path. It omits the setting's value.
+
+```python
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from privyx import Privyx
+from privyx.events import ConfigChanged
+
+app = Privyx()
+
+@app.on(ConfigChanged)
+def report_change(event: ConfigChanged) -> None:
+    print(event.action, event.key, event.file)
+
+with TemporaryDirectory() as directory:
+    config = Path(directory) / "settings.yaml"
+    app.config.set("features.directive", True, file=config)
+    app.config.unset("features.directive", file=config)
+```
+
+If you register an `async def` listener for `ConfigChanged`, Privyx schedules
+its coroutine as a task when an asyncio event loop is running in the calling
+thread. The write returns without waiting for the task. Without a running
+loop, Privyx closes the coroutine and its body never runs.
 
 ## How loading works
 
