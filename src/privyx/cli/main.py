@@ -152,7 +152,9 @@ def cli(ctx: click.Context, config_path: str | None, presets: tuple[str, ...]) -
         use_config(ctx, config_path)
     if presets:
         choose_presets(ctx, presets)
-    _adopt_earlier_files()
+    # The plugin groups defer migration until Click has selected a generator.
+    if ctx.invoked_subcommand != "plugin":
+        _adopt_earlier_files()
 
 
 def _adopt_earlier_files() -> None:

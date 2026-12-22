@@ -15,11 +15,15 @@ from string import Template
 import click
 
 from privyx.cli._options import json_option
+from privyx.cli.main import _adopt_earlier_files
 
 
 @click.group()
-def plugin() -> None:
+@click.pass_context
+def plugin(ctx: click.Context) -> None:
     """List or create plugins."""
+    if ctx.invoked_subcommand != "new":
+        _adopt_earlier_files()
 
 
 @plugin.command("list")
@@ -54,8 +58,11 @@ def list_plugins(as_json: bool) -> None:
 
 
 @plugin.group("new")
-def new() -> None:
+@click.pass_context
+def new(ctx: click.Context) -> None:
     """Create a starter plugin."""
+    if ctx.invoked_subcommand != "secret":
+        _adopt_earlier_files()
 
 
 @new.command("detector")
@@ -352,3 +359,78 @@ class TestSampleOperator(OperatorSuite):
     def test_configured_marker(self) -> None:
         assert self.create().fixed_text == "[PRIVATE]"
 """
+
+
+@new.command("secret")
+@click.option("--name", required=True, help="Scheme for the resolver and name of its directory.")
+def new_secret(name: str) -> None:
+    """Create an environment-backed secret resolver, a sample config, and an offline test."""
+    from privyx.app import Privyx
+    from privyx.secrets import RESERVED_SCHEMES, SecretResolver
+
+    if re.fullmatch(r"[a-z][a-z0-9]*", name) is None:
+        raise click.BadParameter(
+            "use a lowercase ASCII letter followed by lowercase ASCII letters or digits",
+            param_hint="--name",
+        )
+    if name in RESERVED_SCHEMES or Privyx().registry(SecretResolver).is_builtin(name):
+        raise click.BadParameter(f"{name!r} is a reserved or built-in scheme", param_hint="--name")
+
+    _write_project(
+        Path(name),
+        {
+            "secret.py": _SECRET.substitute(name=name, prefix=name.upper()),
+            "privyx.yaml": (
+                f"plugins:\n  paths: [./secret.py]\n\nsecrets:\n  {name!r}: {{}}\n\n"
+                f"provider:\n  api_key: {name}://TOKEN\n"
+            ),
+            "test_secret.py": _SECRET_TEST.substitute(name=name, prefix=name.upper()),
+        },
+    )
+    click.echo(f"Created secret plugin in {name}/")
+
+
+_SECRET = Template("""import os
+
+from privyx import Privyx
+from privyx.core import ConfigError
+from privyx.secrets import SecretResolver
+
+
+class SampleResolver(SecretResolver):
+    name = "$name"
+
+    class Options(SecretResolver.Options):
+        prefix: str = "${prefix}_SECRET_"
+
+    options: Options
+
+    def resolve(self, reference: str, path: str) -> str:
+        variable = self.options.prefix + reference.removeprefix("$name://")
+        value = os.environ.get(variable)
+        if value is None:
+            raise ConfigError(f"{path}: environment variable is not set")
+        return value
+
+
+def setup(app: Privyx) -> None:
+    app.add(SampleResolver)
+""")
+
+_SECRET_TEST = Template("""import pytest
+from secret import SampleResolver
+
+from privyx.testing import SecretResolverSuite
+
+
+class TestSampleResolver(SecretResolverSuite):
+    component = SampleResolver
+    reference = "$name://TOKEN"
+    secret = "offline-example"
+    broken = "$name://MISSING"
+
+    @pytest.fixture(autouse=True)
+    def _environment(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("${prefix}_SECRET_TOKEN", self.secret)
+        monkeypatch.delenv("${prefix}_SECRET_MISSING", raising=False)
+""")

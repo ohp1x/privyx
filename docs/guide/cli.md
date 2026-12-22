@@ -1251,6 +1251,7 @@ privyx plugin new detector --name NAME
 privyx plugin new provider --name NAME
 privyx plugin new policy --name NAME
 privyx plugin new operator --name NAME
+privyx plugin new secret --name NAME
 ```
 
 `list` prints the plugins the config loads (`plugins.paths` and `plugins.modules`),
@@ -1279,5 +1280,7 @@ To run the generated example, see the
 `new provider` creates a directory named `NAME` with `provider.py`, `privyx.yaml`, and `test_provider.py`. The generated provider uses `ProviderSuite` for an offline test and leaves your active config untouched. The same lowercase name rules and destination checks apply, and built-in provider names are refused.
 
 `new policy` creates a directory named `NAME` with `policy.py`, `privyx.yaml`, and `test_policy.py`. The generated policy keeps all spans by default and uses `PolicySuite` for an offline test. Set `policy.excluded` to exclude entity types. The command leaves your active config untouched and refuses built-in names or existing destinations.
+
+`new secret` creates an environment-backed resolver in `NAME`. See [Secret](../development/plugins.md#secret) to load the sample config and run its offline test.
 
 `new operator` creates a one-way masking plugin in `NAME`. It refuses built-in operator names and existing destinations. See [Starter projects](../development/plugins.md#starter-projects) to load and test the example.
