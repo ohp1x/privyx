@@ -36,7 +36,7 @@ and the [tests that run the Python examples](https://github.com/ohp1x/privyx/blo
 | `app.registry(kind)` | The registry of a kind, such as `app.registry(Detector)`. |
 | `app.defaults(agents=..., presets=...)` | Adds agent profiles and presets below every config file. |
 | `app.router` | A FastAPI `APIRouter` whose routes the proxy serves beside its own. |
-| `app.add_middleware(factory, priority=0, **options)` | Serves every request through ASGI middleware, before the routes. |
+| `app.add_middleware(factory, priority=0, **options)` | Wraps the routes with ASGI middleware. Proxy admission is checked before the first body read, proxy dispatch, or response start on a proxy route. |
 | `app.settings` | The settings, read once. |
 | `app.serve(watch=())` | Serves the proxy with its routes and listeners. In transparent or gateway mode with a single worker, pass paths to return `True` when a watched file changes. |
 | `Privyx.wait_for_change(paths)` | Blocks until a watched file changes. |

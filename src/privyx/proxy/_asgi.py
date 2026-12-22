@@ -12,11 +12,14 @@ HTTP response.
 from __future__ import annotations
 
 from collections.abc import Callable, MutableMapping
+from contextvars import ContextVar
+from threading import BoundedSemaphore
 from typing import TYPE_CHECKING, Any
 
 from fastapi import APIRouter, FastAPI, HTTPException, Request
 from fastapi.responses import PlainTextResponse, Response, StreamingResponse
-from starlette.types import Receive, Scope, Send
+from starlette.routing import Match
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from privyx.config.schema import ProxyConfig, Settings
 from privyx.core import Exchange
@@ -35,6 +38,7 @@ def create_app(
     router: APIRouter | None = None,
     *,
     served: dict[str, str] | None = None,
+    limit_at_edge: bool = False,
     versionless: frozenset[str] | None = None,
     lifespan: Callable[[Any], Any] | None = None,
     metrics: Metrics | Callable[[], Metrics | None] | None = None,
@@ -51,6 +55,7 @@ def create_app(
         served: The routes the gateway serves, by ``POST``; ``None`` serves
             every method and path, as the transparent proxy.  Taken from a
             gateway ``pipeline`` when not given.
+        limit_at_edge: The caller applies admission around its middleware stack.
         versionless: The dialects whose paths may come without their API
             version, which plugin routes must stay off too; by default the
             ``pipeline``'s.
@@ -97,10 +102,102 @@ def create_app(
     else:
         for route in served:
             app.post(_route_path(route))(_proxy)
+    if not limit_at_edge and settings is not None and settings.server.max_in_flight is not None:
+        app.add_middleware(limit_proxy_requests, router=app, maximum=settings.server.max_in_flight)
     return app
 
 
+# A middleware can pass a rewritten copy of the scope to the next middleware.
+_observe_route: ContextVar[Callable[[Scope], None]] = ContextVar("privyx_observe_route")
+
+
+def observe_scope(app: ASGIApp) -> ASGIApp:
+    async def observed(scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "http":
+            _observe_route.get()(scope)
+        await app(scope, receive, send)
+
+    return observed
+
+
+class _AtCapacity(Exception):
+    """Stop a rejected request before a middleware reads its body."""
+
+
+def limit_proxy_requests(app: ASGIApp, router: FastAPI, maximum: int) -> ASGIApp:
+    """Admit before a proxy read, dispatch or response start and hold until the stack returns."""
+    slots = BoundedSemaphore(maximum)
+    admission: ContextVar[Callable[[], None]] = ContextVar("privyx_admit")
+    router.state.proxy_admission = admission
+
+    async def limited(scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await app(scope, receive, send)
+            return
+        held = rejected = committed = False
+        current = scope
+
+        def observe(current_scope: Scope) -> None:
+            # A buffering middleware may send after a rewritten inner scope returns.
+            nonlocal current
+            current = current_scope
+
+        def admit() -> None:
+            nonlocal held, rejected
+            if not held and not rejected:
+                held = slots.acquire(blocking=False)
+                if not held:
+                    rejected = True
+            if rejected:
+                raise _AtCapacity
+
+        def check_route() -> None:
+            if rejected:
+                raise _AtCapacity
+            if not held and not committed:
+                for route in router.routes:
+                    if route.matches(current)[0] == Match.FULL:
+                        if getattr(route, "endpoint", None) is _proxy:
+                            admit()
+                        break
+
+        async def guarded_receive() -> Message:
+            check_route()
+            return await receive()
+
+        async def guarded_send(message: Message) -> None:
+            nonlocal committed
+            if rejected:
+                return
+            if message["type"] == "http.response.start":
+                check_route()
+                committed = True
+            await send(message)
+
+        observation = _observe_route.set(observe)
+        token = admission.set(admit)
+        try:
+            await app(scope, guarded_receive, guarded_send)
+        except Exception:
+            # Middleware may translate the rejection while its stack unwinds.
+            if not rejected:
+                raise
+        finally:
+            _observe_route.reset(observation)
+            admission.reset(token)
+            if held:
+                slots.release()
+        if rejected:
+            await Response(status_code=503)(scope, receive, send)
+
+    return limited
+
+
 async def _proxy(request: Request) -> Any:
+    admission = getattr(request.app.state, "proxy_admission", None)
+    if admission is not None:
+        admit = admission.get()
+        admit()
     pipeline: Pipeline = request.app.state.pipeline
     reply = await pipeline.handle(
         Exchange(

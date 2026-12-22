@@ -89,7 +89,7 @@ def setup(app: Privyx) -> None:
 | `app.on(Event, priority=0)` | Decorator: calls the function, sync or async, on each event. The highest priority runs first. See the [event catalog](#events). |
 | `app.registry(kind)` | The registry of a kind, such as `app.registry(Detector)`: `names()`, `get(name)`, `is_builtin(name)`. |
 | `app.defaults(agents=..., presets=...)` | Adds agent profiles and presets just above Privyx's defaults; every config file still overrides them. |
-| `app.add_middleware(factory, priority=0, **options)` | Serves every request through ASGI middleware, before the routes. |
+| `app.add_middleware(factory, priority=0, **options)` | Wraps the routes with ASGI middleware. Proxy admission is checked before the first body read, proxy dispatch, or response start on a proxy route. |
 | `app.router` | A FastAPI `APIRouter` served beside the proxy's routes. |
 
 A listener of `AppStarting` that fails stops the server from starting; one of

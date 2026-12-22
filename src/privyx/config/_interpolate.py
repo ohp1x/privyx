@@ -31,14 +31,14 @@ class _Deferred(str):
         return value
 
 
-def _settle(value: Any, *, expand: bool) -> Any:
+def _settle(value: Any, *, expand: bool, keys: tuple[Any, ...] = ()) -> Any:
     """Each :class:`_Deferred` in ``value`` interpolated, or as plain text without ``expand``."""
     if isinstance(value, dict):
-        return {key: _settle(item, expand=expand) for key, item in value.items()}
+        return {key: _settle(item, expand=expand, keys=(*keys, key)) for key, item in value.items()}
     if isinstance(value, list):
-        return [_settle(item, expand=expand) for item in value]
+        return [_settle(item, expand=expand, keys=keys) for item in value]
     if isinstance(value, _Deferred):
-        return _interpolate(str(value), value.file) if expand else str(value)
+        return _interpolate(str(value), value.file, keys) if expand else str(value)
     return value
 
 
@@ -79,4 +79,12 @@ def _interpolate(value: Any, path: Path, keys: tuple[Any, ...] = ()) -> Any:
             raise ConfigError(f"{path} uses ${{{name}}}, but {name} is not set")
         return found
 
-    return _REFERENCE.sub(substitute, value)
+    return _integer_limit(keys, _REFERENCE.sub(substitute, value))
+
+
+def _integer_limit(keys: tuple[Any, ...], text: str) -> str | int:
+    """Read the strict integer from a text source, leaving YAML literals typed as written."""
+    if keys in (("server", "max_in_flight"), ("privyx", "server", "max_in_flight")):
+        if re.fullmatch(r"[0-9]+", text):
+            return int(text)
+    return text

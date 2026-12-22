@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- **Proxy:** set `server.max_in_flight` to cap concurrent transparent and gateway requests per worker and return HTTP 503 while all slots are occupied
 - **CLI:** check multiple expected literals with `config lint --expect-file` without printing input excerpts or passing the literals as command arguments
 - **Evaluation:** compare organization masking on 80 held-out English and Indonesian messages with frozen terms and separate code and log controls
 - **CLI:** generate an environment-backed secret resolver with a sample config and offline test using `privyx plugin new secret`

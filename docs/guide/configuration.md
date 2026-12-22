@@ -289,7 +289,21 @@ to migrate an older file.
 | `host` | `127.0.0.1` | Address the proxy binds to. |
 | `port` | `8000` | Port the proxy listens on. |
 | `workers` | `1` | Server processes. More than one needs a vault they all share: `sqlite` with a file in `dsn`, or `redis`. A feature that keeps its state in one process, such as `budget`, is refused with more than one, and each worker of `metrics` counts its own requests. `privyx run` always serves with one. |
+| `max_in_flight` | unlimited | Positive integer limiting active transparent or gateway requests per ASGI app instance (per worker). When full, the proxy returns HTTP 503 before the first body read, proxy dispatch, or response start on a proxy route, whichever comes first. A slot stays occupied until the response, including middleware output, finishes or is cancelled. Health, metrics, plugin routes, the forward proxy and in-process SDK transports are exempt. |
 | `tls` | see below | HTTPS settings. |
+
+Middleware that rewrites routes should pass the updated ASGI scope downstream before
+reading the body. Admission at a body read uses the route visible to the reader.
+If middleware needs a body to choose the route, a local read can precede proxy
+admission, and a read on a proxy route can reserve a slot before a later local
+rewrite. The final proxy handler always requires admission.
+
+To allow eight concurrent proxy requests per worker:
+
+```yaml
+server:
+  max_in_flight: 8
+```
 
 HTTPS is on when both `certfile` and `keyfile` of `tls` are set.
 

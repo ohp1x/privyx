@@ -59,7 +59,7 @@ def compose(
             overlaps a masking route.
     """
     from privyx.app._plugins import load_plugins
-    from privyx.proxy._asgi import create_app
+    from privyx.proxy._asgi import create_app, limit_proxy_requests, observe_scope
 
     if settings.proxy.mode == "forward":
         raise ConfigError("Forward mode must run through privyx proxy, outside ASGI and privyx run")
@@ -75,6 +75,7 @@ def compose(
 
     router = create_app(
         settings=settings,
+        limit_at_edge=True,
         router=app._router,
         served=routes if settings.proxy.mode == "gateway" else None,
         versionless=frozenset(name for name, kind in kinds.items() if kind.versionless),
@@ -83,7 +84,11 @@ def compose(
     stack: Any = router
     # Lowest priority innermost; of equal ones, the one added first is outer.
     for _, _, factory, options in sorted(app._middleware, key=lambda m: (m[0], -m[1])):
+        if settings.server.max_in_flight is not None:
+            stack = observe_scope(stack)
         stack = factory(stack, **options)
+    if settings.server.max_in_flight is not None:
+        stack = limit_proxy_requests(stack, router, settings.server.max_in_flight)
     return stack, router
 
 

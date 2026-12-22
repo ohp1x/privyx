@@ -470,6 +470,8 @@ def split(key: str, data: Any) -> list[str]:
 
 
 def _lookup(data: Any, parts: list[str], key: str) -> Any:
+    if parts == ["server", "max_in_flight"]:
+        return data["server"].get("max_in_flight")
     for part in parts:
         if not isinstance(data, dict) or part not in data:
             raise ConfigError(f"no setting {key!r}")
