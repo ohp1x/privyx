@@ -117,6 +117,21 @@ visible when only some are sent. Exact restoration is measured per reply,
 including negative controls, so each entity row repeats its language's reply
 failures. Counts are accompanied by unique case IDs.
 
+### Evaluate organization names
+
+Run the separate organization corpus through the same mock upstream and default policy:
+
+```bash
+uv run --offline --no-sync python scripts/evaluate_name_address.py --organizations
+uv run --offline --no-sync python scripts/evaluate_name_address.py --organizations --presidio
+```
+
+Each language has two registered names, two unseen names, one code control and one log control. The report groups exact ORG scores and round-trip counts by language and group, omitting input text and configured terms. The optional Presidio run uses the installed English model for both languages.
+
+In both languages, the built-in regex left all four names fully visible. Explicit terms masked both registered names exactly and left both unseen names fully visible. Neither run produced false positives on code or logs. With the local English model, Presidio matched one unseen English name and one registered Indonesian name exactly. It also masked beyond the boundary of one registered English name and produced one false positive on the English log and two on the Indonesian log. All replies restored exactly and no name was partly visible.
+
+These eight synthetic names support testing a language-appropriate model on a larger held-out corpus with more code and log controls before choosing a detector. Exact matches on registered terms measure list coverage only.
+
 ### Reference run
 
 With Privyx 0.4.2, Python 3.12.16, Presidio Analyzer 2.2.366, spaCy 3.8.18, and

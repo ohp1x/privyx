@@ -135,3 +135,26 @@ def test_masking_report_is_opt_in_and_contains_no_values(
         assert json.dumps(case.text)[1:-1] not in stdout
         for start, end, _ in case.labels:
             assert json.dumps(case.text[start:end])[1:-1] not in stdout
+
+
+def test_organization_report(
+    evaluator: ModuleType, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(sys, "argv", ["evaluate_name_address.py", "--organizations"])
+    evaluator.main()
+    output = capsys.readouterr().out
+    runs = json.loads(output)["runs"]
+    assert [run["detector"] for run in runs] == ["regex", "explicit_terms"]
+    for run in runs:
+        rows = {(r["language"], r["group"]): r for r in run["masking"]}
+        for language in ("en", "id"):
+            known = rows[language, "known"]
+            assert known["labels"] == 2
+            assert known["fully_visible"]["count"] == (2 if run["detector"] == "regex" else 0)
+            assert rows[language, "unseen"]["fully_visible"]["count"] == 2
+            for group in ("code", "log"):
+                assert rows[language, group]["before_policy"]["fp"] == 0
+        assert all(row["restoration_failures"]["count"] == 0 for row in rows.values())
+    for case in evaluator.load_cases(evaluator.ORG_CORPUS.read_bytes()):
+        for start, end, _ in case.labels:
+            assert json.dumps(case.text[start:end])[1:-1] not in output

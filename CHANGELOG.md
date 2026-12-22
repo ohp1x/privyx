@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- **Evaluation:** measure organization detection, upstream visibility and restoration on synthetic Indonesian and English examples
 - **CLI:** generate a one-way operator plugin with a sample config and offline test using `privyx plugin new operator`
 
 ### Fixed
