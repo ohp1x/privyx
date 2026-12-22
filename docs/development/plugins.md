@@ -604,6 +604,17 @@ provider:
 
 ## Secret
 
+Generate a resolver and run its offline suite with:
+
+```bash
+privyx plugin new secret --name acme
+cd acme
+pytest -q test_secret.py
+ACME_SECRET_TOKEN=offline-example privyx -c privyx.yaml plugin list
+```
+
+The sample config resolves `provider.api_key` from `acme://TOKEN`. Start the scheme name with a lowercase ASCII letter and use only lowercase ASCII letters and digits. Built-in and reserved schemes are unavailable.
+
 Reads the credential a reference such as `acme://token` names. The component's
 `name` is the scheme. Implement `resolve(reference, path)`, where `path` is the
 setting, for errors. A failure raises `ConfigError` and never shows the secret.

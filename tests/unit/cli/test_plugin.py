@@ -272,15 +272,16 @@ def test_new_operator_refuses_invalid_names(
     assert list(tmp_path.iterdir()) == []
 
 
-def test_new_operator_preserves_target_and_cleans_failed_write(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("command", [NEW_OPERATOR, ["plugin", "new", "secret", "--name"]])
+def test_new_plugin_preserves_target_and_cleans_failed_write(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, command: list[str]
 ) -> None:
     monkeypatch.chdir(tmp_path)
     target = tmp_path / "acme"
     target.mkdir()
     marker = target / "keep"
     marker.write_text("existing")
-    refused = CliRunner().invoke(cli, [*NEW_OPERATOR, "acme"])
+    refused = CliRunner().invoke(cli, [*command, "acme"])
     assert "already exists" in refused.stderr
     assert list(target.iterdir()) == [marker]
     assert marker.read_text() == "existing"
@@ -293,6 +294,58 @@ def test_new_operator_preserves_target_and_cleans_failed_write(
         return original(path, *args, **kwargs)
 
     monkeypatch.setattr(Path, "open", fail_on_config)
-    failed = CliRunner().invoke(cli, [*NEW_OPERATOR, "another"])
+    failed = CliRunner().invoke(cli, [*command, "another"])
     assert "simulated write failure" in failed.stderr
     assert list(tmp_path.iterdir()) == [target]
+
+
+@pytest.mark.parametrize("name", ["op", "keychain", "https", "acme_id", "Acme", "../x", "é"])
+def test_new_secret_refuses_invalid_names(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    result = CliRunner().invoke(cli, ["plugin", "new", "secret", "--name", name])
+    assert result.exit_code == 2
+    assert "--name" in result.stderr
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_new_secret_loads_config_and_runs_suite(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from privyx import load_config
+
+    monkeypatch.chdir(tmp_path)
+    result = CliRunner().invoke(cli, ["plugin", "new", "secret", "--name", "on"])
+    assert result.exit_code == 0, result.output
+    project = tmp_path / "on"
+    monkeypatch.chdir(project)
+    monkeypatch.setenv("ON_SECRET_TOKEN", "offline-example")
+    assert load_config(project / "privyx.yaml").provider.api_key == "offline-example"
+    subprocess.run(
+        [sys.executable, "-m", "pytest", "-q", "test_secret.py"],
+        cwd=project, check=True, timeout=60,
+    )
+
+
+@pytest.mark.parametrize(("name", "status"), [("acme", 0), ("bad_name", 2)])
+def test_new_secret_preserves_legacy_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, status: int
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    for variable, directory, filename in [
+        ("XDG_CONFIG_HOME", "config", "anchor.key"),
+        ("XDG_STATE_HOME", "state", "audit.log"),
+    ]:
+        root = tmp_path / directory
+        monkeypatch.setenv(variable, str(root))
+        (root / "privyx").mkdir(parents=True)
+        (root / "privyx" / filename).write_text("example")
+
+    result = CliRunner().invoke(cli, ["plugin", "new", "secret", "--name", name])
+
+    assert result.exit_code == status, result.output
+    assert not (tmp_path / ".privyx").exists()
+    assert (tmp_path / "config/privyx/anchor.key").read_text() == "example"
+    assert (tmp_path / "state/privyx/audit.log").read_text() == "example"
