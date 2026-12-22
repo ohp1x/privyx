@@ -132,6 +132,8 @@ In both languages, the built-in regex left all four names fully visible. Explici
 
 These eight synthetic names support testing a language-appropriate model on a larger held-out corpus with more code and log controls before choosing a detector. Exact matches on registered terms measure list coverage only.
 
+See the [separate holdout results](organization-holdout.md) for the larger bilingual evaluation with frozen terms.
+
 ### Reference run
 
 With Privyx 0.4.2, Python 3.12.16, Presidio Analyzer 2.2.366, spaCy 3.8.18, and

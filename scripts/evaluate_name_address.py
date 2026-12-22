@@ -28,6 +28,7 @@ from privyx.vaults import MemoryVault
 
 CORPUS = Path(__file__).resolve().parents[1] / "tests/unit/detectors/name_address_corpus.jsonl"
 ORG_CORPUS = CORPUS.with_name("organization_corpus.jsonl")
+ORG_HOLDOUT = CORPUS.with_name("organization_holdout.jsonl")
 ORG_TERMS = ["PT Kabut Émbun", "Koperasi Rona Pagi", "Café Finch Ltd", "Lumen Vale Studio"]
 ENTITIES = ("PERSON", "POSTAL_ADDRESS")
 LABEL = re.compile(r"⟦(PERSON|POSTAL_ADDRESS|ORG):([^⟦⟧]+)⟧")
@@ -278,8 +279,15 @@ def main() -> None:
         metavar="ENTITY",
         help="also measure the proxy round trip, optionally masking only the listed types",
     )
-    parser.add_argument("--organizations", action="store_true", help="measure organization masking")
+    org_group = parser.add_mutually_exclusive_group()
+    org_group.add_argument(
+        "--organizations", action="store_true", help="measure organization masking"
+    )
+    org_group.add_argument(
+        "--unseen-organizations", action="store_true", help="score unseen organizations"
+    )
     args = parser.parse_args()
+    args.organizations = args.organizations or args.unseen_organizations
     if args.organizations and args.masking is not None:
         parser.error("--organizations already measures masking with the default policy")
 
@@ -307,7 +315,10 @@ def main() -> None:
             )
         )
 
-    raw = (ORG_CORPUS if args.organizations else CORPUS).read_bytes()
+    corpus = ORG_CORPUS if args.organizations else CORPUS
+    if args.unseen_organizations:
+        corpus = ORG_HOLDOUT
+    raw = corpus.read_bytes()
     cases = load_cases(raw)
     runs = []
     for detector in detectors:

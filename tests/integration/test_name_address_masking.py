@@ -143,6 +143,9 @@ def test_organization_report(
     monkeypatch.setattr(sys, "argv", ["evaluate_name_address.py", "--organizations"])
     evaluator.main()
     output = capsys.readouterr().out
+    monkeypatch.setattr(sys, "argv", ["evaluate_name_address.py", "--org"])
+    evaluator.main()
+    assert capsys.readouterr().out == output
     runs = json.loads(output)["runs"]
     assert [run["detector"] for run in runs] == ["regex", "explicit_terms"]
     for run in runs:
@@ -158,3 +161,43 @@ def test_organization_report(
     for case in evaluator.load_cases(evaluator.ORG_CORPUS.read_bytes()):
         for start, end, _ in case.labels:
             assert json.dumps(case.text[start:end])[1:-1] not in output
+
+
+def test_organization_holdout(
+    evaluator: ModuleType, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert evaluator.ORG_TERMS == [
+        "PT Kabut Émbun",
+        "Koperasi Rona Pagi",
+        "Café Finch Ltd",
+        "Lumen Vale Studio",
+    ]
+    original = evaluator.load_cases(evaluator.ORG_CORPUS.read_bytes())
+    cases = evaluator.load_cases(evaluator.ORG_HOLDOUT.read_bytes())
+    previous = {c.text[a:b] for c in original for a, b, _ in c.labels}
+    assert len({c.case_id for c in cases}) == len(cases)
+    for language in ("id", "en"):
+        subset = [c for c in cases if c.language == language]
+        names = {c.text[a:b] for c in subset for a, b, _ in c.labels}
+        assert len(names) >= 20 and names.isdisjoint(previous)
+        assert any(not name.isascii() for name in names)
+        assert any(term in name for term in evaluator.ORG_TERMS for name in names)
+        for group in ("code", "log"):
+            assert len({c.text for c in subset if c.group == group and not c.labels}) >= 10
+
+    monkeypatch.setattr(sys, "argv", ["evaluate_name_address.py", "--unseen-organizations"])
+    evaluator.main()
+    output = capsys.readouterr().out
+    report = json.loads(output)
+    assert report["cases"] == {"en": 40, "id": 40}
+    for case in cases:
+        assert json.dumps(case.text)[1:-1] not in output
+        for start, end, _ in case.labels:
+            assert json.dumps(case.text[start:end])[1:-1] not in output
+    for run in report["runs"]:
+        for row in run["masking"]:
+            assert row["restoration_failures"]["count"] == 0
+            if row["group"] == "unseen":
+                partial = 2 if run["detector"] == "explicit_terms" else 0
+                assert row["partly_visible"]["count"] == partial
+                assert row["fully_visible"]["count"] == 20 - partial
