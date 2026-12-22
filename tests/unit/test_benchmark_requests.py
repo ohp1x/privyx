@@ -87,3 +87,45 @@ def test_audit_writer_close_failures_are_reported():
     failures = []
     bench.close_writer(Broken(), failures)
     assert failures == ["flush: full", "close: closed"]
+
+
+@pytest.mark.parametrize(
+    "scenario,count", [("unique", 0), ("repeated", 3), ("changed", 0), ("unmatched", 0)]
+)
+def test_duplicate_file_reads(scenario, count):
+    bench = importlib.import_module("benchmark_duplicate_reads")
+    body = bench.fixture(scenario)
+    expected = json.loads(json.dumps(body))
+    for message in expected["messages"][1 : 2 * count : 2]:
+        message["content"][0]["content"] = bench.MARKER
+    assert bench.replace_older(body) == count
+    assert body == expected
+
+
+@pytest.mark.parametrize(
+    "case", ["error", "mixed", "duplicate-use", "duplicate-result", "args", "tool", "short"]
+)
+def test_unsafe_file_reads(case):
+    bench = importlib.import_module("benchmark_duplicate_reads")
+    body = bench.fixture("repeated")
+    messages = body["messages"] = body["messages"][:4]
+    use, result = (m["content"][0] for m in messages[:2])
+    if case == "error":
+        result["is_error"] = True
+    elif case == "mixed":
+        result["content"] = [{"type": "text", "text": "sample"}, {"type": "image"}]
+    elif case == "duplicate-use":
+        messages[0]["content"].append(use.copy())
+    elif case == "duplicate-result":
+        messages[1]["content"].append(result.copy())
+    elif case == "args":
+        use["input"]["offset"] = 3
+    elif case == "tool":
+        for m in messages[::2]:
+            m["content"][0]["name"] = "write"
+    else:
+        for m in messages[1::2]:
+            m["content"][0]["content"] = "x"
+    before = json.dumps(body)
+    assert bench.replace_older(body) == 0
+    assert json.dumps(body) == before
