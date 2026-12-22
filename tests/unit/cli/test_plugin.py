@@ -228,3 +228,71 @@ def test_new_policy_preserves_existing_target_and_cleans_failed_write(
     assert failed.exit_code != 0
     assert not target.exists()
     assert list(tmp_path.iterdir()) == []
+
+
+NEW_OPERATOR = ["plugin", "new", "operator", "--name"]
+
+
+def test_new_operator_loads_config_and_runs_suite(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    runner = CliRunner()
+    active = tmp_path / "privyx.yaml"
+    active.write_text("unknown_setting: example\n")
+    created = runner.invoke(cli, ["-c", str(active), *NEW_OPERATOR, "on"])
+    assert created.exit_code == 0, created.output
+    assert active.read_text() == "unknown_setting: example\n"
+    project = tmp_path / "on"
+    monkeypatch.chdir(project)
+    listed = runner.invoke(cli, ["-c", "privyx.yaml", "plugin", "list", "--json"])
+    assert listed.exit_code == 0, listed.output
+    assert json.loads(listed.stdout)["components"] == [
+        {"kind": "operator", "name": "on", "source": "sample_operator.py", "extends": "redact"}
+    ]
+    masked = runner.invoke(
+        cli, ["-c", "privyx.yaml", "mask", "mail alice@example.com or bob@example.org"]
+    )
+    assert masked.exit_code == 0, masked.output
+    assert masked.stdout.strip() == "mail [HIDDEN] or [HIDDEN]"
+    tested = subprocess.run(
+        [sys.executable, "-m", "pytest", "-q", "test_operator.py"],
+        capture_output=True, text=True, timeout=60, check=False,
+    )
+    assert tested.returncode == 0, tested.stdout + tested.stderr
+
+
+@pytest.mark.parametrize("name", ["redact", "pseudonym", "Acme", "../outside"])
+def test_new_operator_refuses_invalid_names(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    refused = CliRunner().invoke(cli, [*NEW_OPERATOR, name])
+    assert refused.exit_code != 0
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_new_operator_preserves_target_and_cleans_failed_write(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    target = tmp_path / "acme"
+    target.mkdir()
+    marker = target / "keep"
+    marker.write_text("existing")
+    refused = CliRunner().invoke(cli, [*NEW_OPERATOR, "acme"])
+    assert "already exists" in refused.stderr
+    assert list(target.iterdir()) == [marker]
+    assert marker.read_text() == "existing"
+
+    original = Path.open
+
+    def fail_on_config(path: Path, *args: object, **kwargs: object):
+        if path.name == "privyx.yaml" and args == ("x",):
+            raise OSError("simulated write failure")
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", fail_on_config)
+    failed = CliRunner().invoke(cli, [*NEW_OPERATOR, "another"])
+    assert "simulated write failure" in failed.stderr
+    assert list(tmp_path.iterdir()) == [target]

@@ -69,12 +69,7 @@ def new_detector(name: str) -> None:
     from privyx.app import Privyx
     from privyx.detectors import Detector
 
-    if re.fullmatch(r"[a-z][a-z0-9]*(?:_[a-z0-9]+)*", name) is None:
-        raise click.BadParameter(
-            "must start with a lowercase ASCII letter and use only lowercase ASCII letters "
-            "and digits, with single underscores as separators",
-            param_hint="--name",
-        )
+    _validate_name(name)
     if Privyx().registry(Detector).is_builtin(name):
         raise click.BadParameter(f"{name!r} is a built-in detector", param_hint="--name")
 
@@ -84,6 +79,43 @@ def new_detector(name: str) -> None:
         "privyx.yaml": f"plugins:\n  paths: [./detector.py]\n\ndetectors:\n  {name!r}: {{}}\n",
         "test_detector.py": _DETECTOR_TEST,
     }
+    _write_project(destination, files)
+    click.echo(f"Created detector plugin in {destination}/")
+
+
+@new.command("operator")
+@click.option("--name", required=True, help="Name for the operator and its directory.")
+def new_operator(name: str) -> None:
+    """Create a one-way operator plugin, a sample config, and a runnable test."""
+    from privyx.app import Privyx
+    from privyx.operators import Operator
+
+    _validate_name(name)
+    if Privyx().registry(Operator).is_builtin(name):
+        raise click.BadParameter(f"{name!r} is a built-in operator", param_hint="--name")
+
+    files = {
+        "sample_operator.py": _OPERATOR.substitute(name=name),
+        "privyx.yaml": (
+            f"plugins:\n  paths: [./sample_operator.py]\n\n"
+            f"operator:\n  type: {name!r}\n  text: '[HIDDEN]'\n"
+        ),
+        "test_operator.py": _OPERATOR_TEST,
+    }
+    _write_project(Path(name), files)
+    click.echo(f"Created operator plugin in {name}/")
+
+
+def _validate_name(name: str) -> None:
+    if re.fullmatch(r"[a-z][a-z0-9]*(?:_[a-z0-9]+)*", name) is None:
+        raise click.BadParameter(
+            "must start with a lowercase ASCII letter and use only lowercase ASCII letters "
+            "and digits, with single underscores as separators",
+            param_hint="--name",
+        )
+
+
+def _write_project(destination: Path, files: dict[str, str]) -> None:
     try:
         destination.mkdir()
     except FileExistsError as exc:
@@ -102,8 +134,6 @@ def new_detector(name: str) -> None:
             cleanup.pop_all()
     except OSError as exc:
         raise click.ClickException(f"could not write {destination}: {exc}") from exc
-
-    click.echo(f"Created detector plugin in {destination}/")
 
 
 @new.command("provider")
@@ -289,4 +319,36 @@ from policy import SamplePolicy
 class TestSamplePolicy(PolicySuite):
     component = SamplePolicy
     options = {"excluded": ["PHONE"]}
+"""
+
+
+_OPERATOR = Template("""from privyx import Privyx
+from privyx.operators import RedactOperator
+
+
+class SampleOperator(RedactOperator):
+    # Originals cannot be restored after replacement.
+
+    name = "$name"
+    uses_anchor = False
+
+    class Options(RedactOperator.Options):
+        # RedactOperator uses this value as its fixed_text.
+        text: str = "[HIDDEN]"
+
+
+def setup(app: Privyx) -> None:
+    app.add(SampleOperator)
+""")
+
+_OPERATOR_TEST = """from privyx.testing import OperatorSuite
+from sample_operator import SampleOperator
+
+
+class TestSampleOperator(OperatorSuite):
+    component = SampleOperator
+    options = {"text": "[PRIVATE]"}
+
+    def test_configured_marker(self) -> None:
+        assert self.create().fixed_text == "[PRIVATE]"
 """

@@ -163,6 +163,17 @@ The generated project uses `ProviderSuite` and does not load a plugin, change yo
 
 Create a policy plugin with `privyx plugin new policy --name acme`. It uses `PolicySuite`, keeps every span by default, and accepts entity types to exclude in `policy.excluded`.
 
+Create a one-way operator with the following commands:
+
+```bash
+privyx plugin new operator --name acme
+cd acme
+privyx -c privyx.yaml plugin list
+pytest -q test_operator.py
+```
+
+The example extends `RedactOperator`. Set `operator.text` in the generated config to choose the marker for every detected span. The original values cannot be restored. The generated test runs `OperatorSuite` offline.
+
 ## Enabling
 
 List a directory or a single `.py` file under `plugins.paths`. Each directory
