@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- **Evaluation:** compare organization masking on 80 held-out English and Indonesian messages with frozen terms and separate code and log controls
 - **CLI:** generate an environment-backed secret resolver with a sample config and offline test using `privyx plugin new secret`
 
 ## [0.4.11] - 2026-12-22

@@ -1,0 +1,80 @@
+{"id": "id-h001", "language": "id", "group": "unseen", "text": "Penawaran dari ⟦ORG:PT Kabut Émbun Timur⟧ tiba."}
+{"id": "id-h002", "language": "id", "group": "unseen", "text": "Tagih ⟦ORG:Koperasi Rona Pagi Baru⟧ besok."}
+{"id": "id-h003", "language": "id", "group": "unseen", "text": "Vendor pengiriman kami ⟦ORG:CV Tenun Senja⟧."}
+{"id": "id-h004", "language": "id", "group": "unseen", "text": "⟦ORG:Biro Sagu Rintik⟧ menyetujui kontrak."}
+{"id": "id-h005", "language": "id", "group": "unseen", "text": "Penawaran dari ⟦ORG:Yayasan Sulam Nila⟧ tiba."}
+{"id": "id-h006", "language": "id", "group": "unseen", "text": "Tagih ⟦ORG:PT Kaca Sore⟧ besok."}
+{"id": "id-h007", "language": "id", "group": "unseen", "text": "Vendor pengiriman kami ⟦ORG:Bengkel Anyam Tutul⟧."}
+{"id": "id-h008", "language": "id", "group": "unseen", "text": "⟦ORG:Studio Kendi Rawa⟧ menyetujui kontrak."}
+{"id": "id-h009", "language": "id", "group": "unseen", "text": "Penawaran dari ⟦ORG:Firma Akar Ombak⟧ tiba."}
+{"id": "id-h010", "language": "id", "group": "unseen", "text": "Tagih ⟦ORG:Koperasi Kipas Jeruk⟧ besok."}
+{"id": "id-h011", "language": "id", "group": "unseen", "text": "Vendor pengiriman kami ⟦ORG:PT Kelopak Pualam⟧."}
+{"id": "id-h012", "language": "id", "group": "unseen", "text": "⟦ORG:CV Gasing Putih⟧ menyetujui kontrak."}
+{"id": "id-h013", "language": "id", "group": "unseen", "text": "Penawaran dari ⟦ORG:Yayasan Tali Kulit⟧ tiba."}
+{"id": "id-h014", "language": "id", "group": "unseen", "text": "Tagih ⟦ORG:Sanggar Cermin Riuh⟧ besok."}
+{"id": "id-h015", "language": "id", "group": "unseen", "text": "Vendor pengiriman kami ⟦ORG:PT Beludru Pesisir⟧."}
+{"id": "id-h016", "language": "id", "group": "unseen", "text": "⟦ORG:Biro Dahan Madu⟧ menyetujui kontrak."}
+{"id": "id-h017", "language": "id", "group": "unseen", "text": "Penawaran dari ⟦ORG:CV Pita Gambut⟧ tiba."}
+{"id": "id-h018", "language": "id", "group": "unseen", "text": "Tagih ⟦ORG:Koperasi Teras Sawo⟧ besok."}
+{"id": "id-h019", "language": "id", "group": "unseen", "text": "Vendor pengiriman kami ⟦ORG:PT Kanvas Buluh⟧."}
+{"id": "id-h020", "language": "id", "group": "unseen", "text": "⟦ORG:Studio Batu Jernih⟧ menyetujui kontrak."}
+{"id": "id-h021", "language": "id", "group": "code", "text": "class AntreanBuffer: pass"}
+{"id": "id-h022", "language": "id", "group": "log", "text": "INFO stage=Antrean retry=0"}
+{"id": "id-h023", "language": "id", "group": "code", "text": "def flush_Validasi(): ..."}
+{"id": "id-h024", "language": "id", "group": "log", "text": "WARN timeout [Validasi]"}
+{"id": "id-h025", "language": "id", "group": "code", "text": "Kiriman = []"}
+{"id": "id-h026", "language": "id", "group": "log", "text": "DEBUG loaded Kiriman.json"}
+{"id": "id-h027", "language": "id", "group": "code", "text": "return cache[\"Balasan\"]"}
+{"id": "id-h028", "language": "id", "group": "log", "text": "ERROR Balasan: EOF"}
+{"id": "id-h029", "language": "id", "group": "code", "text": "raise TagihanError()"}
+{"id": "id-h030", "language": "id", "group": "log", "text": "INFO Tagihan -> OK"}
+{"id": "id-h031", "language": "id", "group": "code", "text": "from jobs import Gudang"}
+{"id": "id-h032", "language": "id", "group": "log", "text": "TRACE /jobs/Gudang"}
+{"id": "id-h033", "language": "id", "group": "code", "text": "assert Laporan.ready"}
+{"id": "id-h034", "language": "id", "group": "log", "text": "WARN missing key Laporan"}
+{"id": "id-h035", "language": "id", "group": "code", "text": "await Berkas.close()"}
+{"id": "id-h036", "language": "id", "group": "log", "text": "DEBUG Berkas latency=4ms"}
+{"id": "id-h037", "language": "id", "group": "code", "text": "# TODO: Pesan"}
+{"id": "id-h038", "language": "id", "group": "log", "text": "ERROR worker=Pesan stopped"}
+{"id": "id-h039", "language": "id", "group": "code", "text": "SELECT * FROM Tugas"}
+{"id": "id-h040", "language": "id", "group": "log", "text": "INFO closing Tugas"}
+{"id": "en-h041", "language": "en", "group": "unseen", "text": "The bid from ⟦ORG:Café Finch Ltd North⟧ arrived."}
+{"id": "en-h042", "language": "en", "group": "unseen", "text": "Invoice ⟦ORG:Lumen Vale Studio West⟧ tomorrow."}
+{"id": "en-h043", "language": "en", "group": "unseen", "text": "Our shipping vendor is ⟦ORG:Crimson Thimble Co⟧."}
+{"id": "en-h044", "language": "en", "group": "unseen", "text": "⟦ORG:Willow Slate Works⟧ approved the contract."}
+{"id": "en-h045", "language": "en", "group": "unseen", "text": "The bid from ⟦ORG:Copper Lark Guild⟧ arrived."}
+{"id": "en-h046", "language": "en", "group": "unseen", "text": "Invoice ⟦ORG:Thistle Beacon Press⟧ tomorrow."}
+{"id": "en-h047", "language": "en", "group": "unseen", "text": "Our shipping vendor is ⟦ORG:Ceramic Otter Studio⟧."}
+{"id": "en-h048", "language": "en", "group": "unseen", "text": "⟦ORG:Maple Orbit Labs⟧ approved the contract."}
+{"id": "en-h049", "language": "en", "group": "unseen", "text": "The bid from ⟦ORG:Quartz Kettle Group⟧ arrived."}
+{"id": "en-h050", "language": "en", "group": "unseen", "text": "Invoice ⟦ORG:Marble Pollen Ltd⟧ tomorrow."}
+{"id": "en-h051", "language": "en", "group": "unseen", "text": "Our shipping vendor is ⟦ORG:Plum Wicker Trust⟧."}
+{"id": "en-h052", "language": "en", "group": "unseen", "text": "⟦ORG:Violet Loom Union⟧ approved the contract."}
+{"id": "en-h053", "language": "en", "group": "unseen", "text": "The bid from ⟦ORG:Birch Window Agency⟧ arrived."}
+{"id": "en-h054", "language": "en", "group": "unseen", "text": "Invoice ⟦ORG:Moss Tunnel Partners⟧ tomorrow."}
+{"id": "en-h055", "language": "en", "group": "unseen", "text": "Our shipping vendor is ⟦ORG:Cinder Button Supply⟧."}
+{"id": "en-h056", "language": "en", "group": "unseen", "text": "⟦ORG:Velvet Shale Works⟧ approved the contract."}
+{"id": "en-h057", "language": "en", "group": "unseen", "text": "The bid from ⟦ORG:Copper Ripple House⟧ arrived."}
+{"id": "en-h058", "language": "en", "group": "unseen", "text": "Invoice ⟦ORG:Woven Glade Collective⟧ tomorrow."}
+{"id": "en-h059", "language": "en", "group": "unseen", "text": "Our shipping vendor is ⟦ORG:Saffron Hinge Ltd⟧."}
+{"id": "en-h060", "language": "en", "group": "unseen", "text": "⟦ORG:Paper Tern Office⟧ approved the contract."}
+{"id": "en-h061", "language": "en", "group": "code", "text": "class QueueBuffer: pass"}
+{"id": "en-h062", "language": "en", "group": "log", "text": "INFO stage=Queue retry=0"}
+{"id": "en-h063", "language": "en", "group": "code", "text": "def flush_Validation(): ..."}
+{"id": "en-h064", "language": "en", "group": "log", "text": "WARN timeout [Validation]"}
+{"id": "en-h065", "language": "en", "group": "code", "text": "Dispatch = []"}
+{"id": "en-h066", "language": "en", "group": "log", "text": "DEBUG loaded Dispatch.json"}
+{"id": "en-h067", "language": "en", "group": "code", "text": "return cache[\"Reply\"]"}
+{"id": "en-h068", "language": "en", "group": "log", "text": "ERROR Reply: EOF"}
+{"id": "en-h069", "language": "en", "group": "code", "text": "raise BillingError()"}
+{"id": "en-h070", "language": "en", "group": "log", "text": "INFO Billing -> OK"}
+{"id": "en-h071", "language": "en", "group": "code", "text": "from jobs import Storage"}
+{"id": "en-h072", "language": "en", "group": "log", "text": "TRACE /jobs/Storage"}
+{"id": "en-h073", "language": "en", "group": "code", "text": "assert Report.ready"}
+{"id": "en-h074", "language": "en", "group": "log", "text": "WARN missing key Report"}
+{"id": "en-h075", "language": "en", "group": "code", "text": "await File.close()"}
+{"id": "en-h076", "language": "en", "group": "log", "text": "DEBUG File latency=4ms"}
+{"id": "en-h077", "language": "en", "group": "code", "text": "# TODO: Message"}
+{"id": "en-h078", "language": "en", "group": "log", "text": "ERROR worker=Message stopped"}
+{"id": "en-h079", "language": "en", "group": "code", "text": "SELECT * FROM Task"}
+{"id": "en-h080", "language": "en", "group": "log", "text": "INFO closing Task"}
