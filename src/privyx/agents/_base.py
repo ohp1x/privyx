@@ -58,6 +58,8 @@ class Agent(Component, kind="agent"):
     metadata_keys: ClassVar[frozenset[str]] = frozenset()
     #: Request headers that carry the same.
     masked_headers: ClassVar[frozenset[str]] = frozenset()
+    #: The tool appends API paths relative to its configured endpoint.
+    preserve_endpoint_path: ClassVar[bool] = False
     #: The variable the core sets to a fresh token when each request names its
     #: own upstream; ``None`` when the tool cannot.
     upstream_per_request: ClassVar[str | None] = None

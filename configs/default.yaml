@@ -86,7 +86,9 @@
 #   # dropping the upstream URL's own path.  prefix keeps that path and appends
 #   # the request path minus strip_prefix (`privyx run` strips the agent's
 #   # base_path). Paths outside a nonempty strip_prefix get 404 before route
-#   # matching or passthrough. prefix needs an explicit upstream URL.
+#   # matching or passthrough. prefix needs an upstream URL.
+#   # When following a Codex base URL with a different path, run uses prefix
+#   # automatically unless you set mode.
 #   path_mapping:
 #     mode: origin         # origin | prefix
 #     strip_prefix: ""     # e.g. /v1: /v1/chat/completions -> <upstream>/chat/completions

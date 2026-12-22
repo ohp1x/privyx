@@ -18,17 +18,19 @@ import yaml
 
 
 @pytest.mark.parametrize(
-    ("home_source", "endpoint_source"),
+    ("home_source", "endpoint_source", "base_path"),
     [
-        ("shell", "custom"),
-        ("env", "custom"),
-        ("env_from", "custom"),
-        ("shell", "config"),
-        ("shell", "override"),
+        ("shell", "custom", "/v1"),
+        ("shell", "custom", "/api/v1"),
+        ("env", "custom", "/v1"),
+        ("env_from", "custom", "/v1"),
+        ("shell", "config", "/v1"),
+        ("shell", "config", "/api/v1"),
+        ("shell", "override", "/v1"),
     ],
 )
 def test_real_codex_custom_provider_is_masked_and_keeps_its_auth(
-    tmp_path: Path, home_source: str, endpoint_source: str
+    tmp_path: Path, home_source: str, endpoint_source: str, base_path: str
 ) -> None:
     # Privyx takes the upstream from the provider's own base_url.
     codex = shutil.which("codex")
@@ -101,22 +103,22 @@ def test_real_codex_custom_provider_is_masked_and_keeps_its_auth(
     server = ThreadingHTTPServer(("127.0.0.1", 0), Upstream)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
-    base = f"http://127.0.0.1:{server.server_port}"
+    base = f"http://127.0.0.1:{server.server_port}{base_path}"
     root = tmp_path / "codex"
     root.mkdir()
     original = (
         'model_provider="router"\ncheck_for_update_on_startup=false\n'
         '[model_providers.router]\nname="Router"\nwire_api="responses"\n'
-        f'base_url="{base}/v1"\nrequires_openai_auth=false\n'
+        f'base_url="{base}"\nrequires_openai_auth=false\n'
         'http_headers={Authorization="Bearer dummy-router-credential"}\n'
     )
     extra_args: list[str] = []
     if endpoint_source != "custom":
         original = "check_for_update_on_startup=false\n"
         if endpoint_source == "config":
-            original += f'openai_base_url="{base}/v1"\n'
+            original += f'openai_base_url="{base}"\n'
         elif endpoint_source == "override":
-            extra_args = ["-c", f'openai_base_url="{base}/v1"']
+            extra_args = ["-c", f'openai_base_url="{base}"']
     (root / "config.toml").write_text(original)
     config = tmp_path / "privyx.yaml"
     config.write_text(
@@ -204,7 +206,7 @@ def test_real_codex_custom_provider_is_masked_and_keeps_its_auth(
         )
         assert result.returncode == 0, result.stdout + result.stderr
         assert seen
-        assert all(path == "/v1/responses" for path, _, _ in seen)
+        assert all(path == f"{base_path}/responses" for path, _, _ in seen)
         assert "alice@example.com" not in json.dumps([body for _, body, _ in seen])
         assert all(auth == "Bearer dummy-router-credential" for _, _, auth in seen)
         assert "Echo: alice@example.com" in result.stdout

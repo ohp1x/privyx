@@ -695,13 +695,14 @@ Privyx  → https://router.example.com/api/v1/chat/completions  (masked)
 - A request outside `strip_prefix`, or one with a `.` or `..` segment, a
   backslash, or an encoded `/`, is answered `404` and not forwarded.
 - The query is forwarded as before.
-- `prefix` needs an explicit upstream (`--upstream`, or `provider.base_url`) without query, fragment, or credentials, and is refused
-  in gateway mode.
+- `prefix` needs an upstream URL without query, fragment, or credentials.
+  A native agent endpoint can supply this URL. Gateway mode refuses `prefix`.
 
 `privyx run` removes the agent's `base_path`, since the tool's base URL is the
 proxy plus `base_path` and stands for the upstream URL. With prefix mode, a
-native endpoint with a path of its own is followed rather than refused. For a
-profile:
+native endpoint can have a path of its own. When following a [Codex](cli.md#codex)
+endpoint whose path differs from `base_path`, Privyx selects `prefix` automatically
+unless you set the mode. This profile sets both the upstream and the mode.
 
 ```yaml
 agents:
