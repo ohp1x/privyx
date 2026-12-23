@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.4.12] - 2026-12-23
+
 ### Added
 
 - **Proxy:** set `server.max_in_flight` to cap concurrent transparent and gateway requests per worker and return HTTP 503 while all slots are occupied
@@ -1055,7 +1057,8 @@ First release: the privacy pipeline, the streaming proxy, and the CLI that drive
 - **Proxy coverage:** Streams restore every non-delta event (`message_start`, `content_block_start`, finish/usage chunks, …) leaf by leaf, re-serializing only when something changed
 - **Detectors:** Presidio entity names are translated to the vocabulary the rest of Privyx speaks. Without this, `policy: strict` would drop every Presidio span — its allow-list holds `EMAIL`, not `EMAIL_ADDRESS` — and forward the PII untouched
 
-[Unreleased]: https://github.com/ohp1x/privyx/compare/v0.4.11...HEAD
+[Unreleased]: https://github.com/ohp1x/privyx/compare/v0.4.12...HEAD
+[0.4.12]: https://github.com/ohp1x/privyx/compare/v0.4.11...v0.4.12
 [0.4.11]: https://github.com/ohp1x/privyx/compare/v0.4.10...v0.4.11
 [0.4.10]: https://github.com/ohp1x/privyx/compare/v0.4.9...v0.4.10
 [0.4.9]: https://github.com/ohp1x/privyx/compare/v0.4.8...v0.4.9
