@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 from urllib.parse import urlsplit
 
 from pydantic import (
@@ -11,10 +11,13 @@ from pydantic import (
     ConfigDict,
     Field,
     PrivateAttr,
+    SerializerFunctionWrapHandler,
     ValidationInfo,
     field_validator,
+    model_serializer,
     model_validator,
 )
+from pydantic.json_schema import SkipJsonSchema
 from pydantic_core import PydanticCustomError
 
 
@@ -400,7 +403,24 @@ class ServerConfig(BaseModel):
     #: Server processes.  More than one needs a vault they all share (``sqlite``
     #: or ``redis``); ``privyx run`` serves with one.
     workers: int = Field(default=1, ge=1)
+    max_in_flight: Annotated[int, Field(strict=True, gt=0)] | SkipJsonSchema[None] = Field(
+        default_factory=lambda: None
+    )
     tls: TLSConfig = Field(default_factory=TLSConfig)
+
+    @model_serializer(mode="wrap")
+    def _omit_absent_limit(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        data: dict[str, Any] = handler(self)
+        if self.max_in_flight is None:
+            data.pop("max_in_flight", None)
+        return data
+
+    @field_validator("max_in_flight")
+    @classmethod
+    def _positive_limit(cls, value: int | None) -> int:
+        if value is None:
+            raise ValueError("omit max_in_flight to leave proxy requests unlimited")
+        return value
 
 
 #: The levels the server takes; at ``trace``, Privyx's own log stays at ``info``.

@@ -26,6 +26,7 @@
 # server:
 #   host: 127.0.0.1
 #   port: 8000
+#   max_in_flight:         # omitted by default; set a positive integer to limit requests
 #   workers: 1             # processes; more than one needs a sqlite file or redis vault
 #   tls:                   # HTTPS when certfile and keyfile are set
 #     certfile: ""

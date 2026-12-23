@@ -238,7 +238,7 @@ class Privyx:
     def add_middleware(
         self, factory: Callable[..., Any], *, priority: int = 0, **options: Any
     ) -> None:
-        """Serve every request through ASGI middleware ``factory``, before the routes.
+        """Serve requests through ASGI middleware ``factory``, before the routes.
 
         ``factory(app, **options)`` wraps the app inside it, as Starlette's
         ``CORSMiddleware`` does: it sees every route, ``/health`` and plugin

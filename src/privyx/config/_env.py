@@ -112,7 +112,7 @@ def env_config(merged: Mapping[str, Any], types: _Types) -> dict[str, Any]:
         found = resolve(name.split("__"), typed, types, existing=True)
         if isinstance(found, str):
             raise ConfigError(f"{variable} names no setting: {found}")
-        value = parse(raw, found.annotation)
+        value = parse(raw, found.annotation, found.path)
         other = given.get(found.dotted)
         if other is not None and not _same(other[1], value, found.annotation):
             raise ConfigError(f"{other[0]} and {variable} set {found.dotted!r} to different values")

@@ -127,3 +127,303 @@ async def test_a_stream_reaches_the_client_as_it_arrives(monkeypatch: pytest.Mon
     streamed = b"".join(m.get("body", b"") for m in sent if m["type"] == "http.response.body")
     assert b'"one"' in streamed and streamed.endswith(b"data: [DONE]\n\n")
     assert calls == ["edge"]
+
+
+@pytest.mark.parametrize("value", [None, False, True, 0, -1, 1.5, "2"])
+def test_max_in_flight_requires_a_positive_integer(value: Any) -> None:
+    from pydantic import ValidationError
+
+    from privyx.config.schema import ServerConfig
+
+    with pytest.raises(ValidationError):
+        ServerConfig.model_validate({"max_in_flight": value})
+    assert ServerConfig(max_in_flight=2).max_in_flight == 2
+    assert ServerConfig().max_in_flight is None
+
+
+@pytest.mark.parametrize("served", [None, {"/chat": "openai"}])
+@pytest.mark.parametrize("ending", ["success", "error", "cancel"])
+async def test_limit_covers_response_send_and_only_proxy_routes(served: Any, ending: str) -> None:
+    from fastapi import APIRouter
+
+    from privyx.config.schema import Settings
+    from privyx.proxy._asgi import create_app
+    from privyx.proxy._pipeline import Reply
+
+    entered = asyncio.Event()
+    release = asyncio.Event()
+    calls = []
+
+    class Pipeline:
+        async def handle(self, exchange: Any) -> Reply:
+            calls.append(exchange.path)
+            return Reply(200, body=b"ok")
+
+    router = APIRouter()
+
+    @router.get("/plugin")
+    async def plugin() -> str:
+        return "local"
+
+    def instance() -> Any:
+        app = create_app(
+            settings=Settings(server={"max_in_flight": 1}), router=router, served=served
+        )
+        app.state.pipeline = Pipeline()
+        return app
+
+    app = instance()
+    scope = dict(type="http", method="POST", path="/chat", headers=[], query_string=b"")
+
+    async def unread() -> Any:
+        raise AssertionError("unexpected body read")
+
+    async def slow_send(message: Any) -> None:
+        if message["type"] == "http.response.body":
+            entered.set()
+            await release.wait()
+            if ending == "error":
+                raise RuntimeError("send failed")
+
+    first = asyncio.create_task(app(scope.copy(), unread, slow_send))
+    try:
+        await asyncio.wait_for(entered.wait(), 3)
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app), base_url="http://test"
+        ) as client:
+
+            async def forbidden_body() -> AsyncIterator[bytes]:
+                raise AssertionError("rejected request body was read")
+                yield b""
+
+            rejected = await client.post("/chat", content=forbidden_body())
+            assert rejected.status_code == 503 and rejected.content == b""
+            assert calls == ["/chat"]
+            assert (await client.get("/health")).status_code == 200
+            assert (await client.get("/metrics")).status_code == 404
+            assert (await client.get("/plugin")).json() == "local"
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(instance()), base_url="http://test"
+            ) as other:
+                assert (await other.post("/chat")).status_code == 200
+            if ending == "cancel":
+                first.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await first
+            else:
+                release.set()
+                if ending == "error":
+                    with pytest.raises(RuntimeError, match="send failed"):
+                        await first
+                else:
+                    await first
+            assert (await client.post("/chat")).status_code == 200
+    finally:
+        release.set()
+        await asyncio.gather(first, return_exceptions=True)
+
+
+@pytest.mark.parametrize("hold", ["pipeline", "buffer"])
+async def test_limit_surrounds_body_reading_and_response_buffering_middleware(hold: str) -> None:
+    from privyx.app._serve import compose
+    from privyx.proxy._pipeline import Reply
+
+    entered = asyncio.Event()
+    release = asyncio.Event()
+    reads = []
+
+    def buffer(app: Any) -> Any:
+        async def middleware(scope: Any, receive: Any, send: Any) -> None:
+            reads.append(await receive())
+            messages = []
+
+            async def collect(message: Any) -> None:
+                messages.append(message)
+
+            await app(scope, receive, collect)
+            if hold == "buffer" and not entered.is_set():
+                entered.set()
+                await release.wait()
+            for message in messages:
+                await send(message)
+
+        return middleware
+
+    class Pipeline:
+        async def handle(self, exchange: Any) -> Reply:
+            if hold == "pipeline" and not entered.is_set():
+                entered.set()
+                await release.wait()
+            return Reply(200, body=b"ok")
+
+    px = Privyx(server={"max_in_flight": 1})
+    px.add_middleware(buffer)
+    stack, router = compose(px, px.settings)
+    router.state.pipeline = Pipeline()
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(stack), base_url="http://test"
+    ) as client:
+        first = asyncio.create_task(client.post("/v1/messages", content=b"first"))
+        try:
+            await asyncio.wait_for(entered.wait(), 3)
+            second = await client.post("/v1/messages", content=b"second")
+            assert (second.status_code, len(reads)) == (503, 1)
+            assert (await client.get("/health")).status_code == 200
+        finally:
+            release.set()
+            assert (await first).status_code == 200
+
+
+@pytest.mark.parametrize("mode", ["transparent", "gateway"])
+@pytest.mark.parametrize("read_body", [False, True])
+@pytest.mark.parametrize("buffer_response", [False, True])
+async def test_admission_uses_the_route_after_middleware_rewrites(
+    mode: str, read_body: bool, buffer_response: bool
+) -> None:
+    from privyx.app._serve import compose
+    from privyx.proxy._pipeline import Reply
+
+    entered = asyncio.Event()
+    release = asyncio.Event()
+    calls = []
+    reads = []
+
+    class Pipeline:
+        async def handle(self, exchange: Any) -> Reply:
+            calls.append(exchange.path)
+            entered.set()
+            await release.wait()
+            return Reply(200, body=b"ok")
+
+    def rewrite(app: Any) -> Any:
+        async def middleware(scope: Any, receive: Any, send: Any) -> None:
+            paths = {"/alias": "/local/status", "/local/status": "/v1/messages"}
+            path = paths.get(scope["path"], scope["path"])
+            await app(dict(scope, path=path, raw_path=path.encode()), receive, send)
+
+        return middleware
+
+    def reader(app: Any) -> Any:
+        async def middleware(scope: Any, receive: Any, send: Any) -> None:
+            if read_body:
+                reads.append((await receive())["body"])
+            await app(scope, receive, send)
+
+        return middleware
+
+    px = Privyx(proxy={"mode": mode}, server={"max_in_flight": 1})
+
+    @px.router.post("/local/status")
+    async def local() -> str:
+        return "local"
+
+    def buffer(app: Any) -> Any:
+        async def middleware(scope: Any, receive: Any, send: Any) -> None:
+            messages = []
+
+            async def collect(message: Any) -> None:
+                messages.append(message)
+
+            await app(scope, receive, collect)
+            for message in messages:
+                await send(message)
+
+        return middleware
+
+    if buffer_response:
+        px.add_middleware(buffer, priority=2)
+    px.add_middleware(rewrite, priority=1)
+    px.add_middleware(reader)
+    stack, router = compose(px, px.settings)
+    router.state.pipeline = Pipeline()
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(stack), base_url="http://test"
+    ) as client:
+        first = asyncio.create_task(client.post("/v1/messages", content=b"one"))
+        try:
+            await asyncio.wait_for(entered.wait(), 3)
+            assert (await client.post("/alias", content=b"local")).json() == "local"
+            second = await asyncio.wait_for(client.post("/local/status", content=b"two"), 2)
+            assert (second.status_code, second.content) == (503, b"")
+            assert calls == ["/v1/messages"]
+            assert reads == ([b"one", b"local"] if read_body else [])
+        finally:
+            release.set()
+            await first
+
+
+@pytest.mark.parametrize("mode", ["transparent", "gateway"])
+@pytest.mark.parametrize("probe", ["disconnect", "stream"])
+async def test_rejection_owns_response(mode: str, probe: str) -> None:
+    from starlette.requests import Request
+    from starlette.responses import StreamingResponse
+
+    from privyx.app._serve import compose
+    from privyx.proxy._pipeline import Reply
+
+    entered = asyncio.Event()
+    release = asyncio.Event()
+    calls = []
+
+    class Pipeline:
+        async def handle(self, exchange: Any) -> Reply:
+            calls.append(exchange.path)
+            entered.set()
+            await release.wait()
+            return Reply(200, body=b"ok")
+
+    def inspect(app: Any) -> Any:
+        async def middleware(scope: Any, receive: Any, send: Any) -> None:
+            if scope.get("probe") and probe == "disconnect":
+                await Request(scope, receive).is_disconnected()
+            if scope.get("probe") and probe == "stream":
+
+                async def chunks() -> AsyncIterator[bytes]:
+                    yield (await receive())["body"]
+
+                await StreamingResponse(chunks())(scope, receive, send)
+            else:
+                await app(scope, receive, send)
+
+        return middleware
+
+    px = Privyx(proxy={"mode": mode}, server={"max_in_flight": 1})
+    px.add_middleware(inspect)
+    stack, router = compose(px, px.settings)
+    router.state.pipeline = Pipeline()
+    scope = dict(
+        type="http",
+        method="POST",
+        path="/v1/messages",
+        headers=[],
+        query_string=b"",
+        asgi={"spec_version": "2.4"},
+    )
+    messages = []
+    reads = []
+
+    async def receive() -> Any:
+        reads.append(True)
+        return {"type": "http.request", "body": b"ok"}
+
+    async def send(message: Any) -> None:
+        await asyncio.sleep(0)
+        messages.append(message)
+
+    first = asyncio.create_task(stack(scope.copy(), receive, send))
+    try:
+        await asyncio.wait_for(entered.wait(), 3)
+        await stack(dict(scope, probe=True), receive, send)
+        assert messages == [
+            {"type": "http.response.start", "status": 503, "headers": [(b"content-length", b"0")]},
+            {"type": "http.response.body", "body": b""},
+        ]
+        assert not reads and calls == ["/v1/messages"]
+    finally:
+        release.set()
+        await first
+    messages.clear()
+    await stack(dict(scope, probe=True), receive, send)
+    assert [m["status"] for m in messages if "status" in m] == [200]
+    assert b"".join(m["body"] for m in messages if "body" in m) == b"ok"
+    assert not messages[-1].get("more_body")

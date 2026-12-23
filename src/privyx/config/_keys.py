@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Any, Union, get_args, get_origin
 import yaml  # type: ignore[import-untyped]
 from pydantic import BaseModel
 
+from privyx.config._interpolate import _integer_limit
 from privyx.config.schema import NAMED, PLUGGABLE, AgentConfig, Settings
 
 if TYPE_CHECKING:
@@ -155,7 +156,7 @@ def _options(kind: tuple[str, str], data: Any, types: _Types) -> dict[str, Any] 
     return {key: field.annotation for key, field in options.model_fields.items()}
 
 
-def parse(raw: str, annotation: Any) -> Any:
+def parse(raw: str, annotation: Any, path: tuple[str, ...] = ()) -> Any:
     """A value given as text, read by the type of its setting.
 
     A list, a mapping, or a section is read as YAML flow (``[a, b]``,
@@ -169,7 +170,7 @@ def parse(raw: str, annotation: Any) -> Any:
             return yaml.safe_load(raw)
         except yaml.YAMLError:
             return raw  # reported as the wrong type by the settings model
-    return raw
+    return _integer_limit(path, raw)
 
 
 def typed(raw: str, annotation: Any, key: str) -> Any:
@@ -186,7 +187,7 @@ def typed(raw: str, annotation: Any, key: str) -> Any:
 
     from privyx.core import ConfigError
 
-    value = parse(raw, annotation)
+    value = parse(raw, annotation, tuple(key.split(".")))
     if annotation is UNKNOWN or annotation is Any or _container(annotation):
         return value
     try:

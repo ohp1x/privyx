@@ -298,3 +298,26 @@ def test_env_provider_and_agent_selection_match_config(
 
     assert expected.warnings == loaded.warnings == []
     assert expected.settings.model_dump() == loaded.settings.model_dump()
+
+
+def test_max_in_flight_from_text_sources(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    file = tmp_path / "limit.yaml"
+    file.write_text('server: {max_in_flight: "${MAX_REQUESTS:-2}"}\n')
+    assert load_config(file).server.max_in_flight == 2
+    monkeypatch.setenv("PRIVYX_SERVER__MAX_IN_FLIGHT", "3")
+    assert load_config(file).server.max_in_flight == 3
+
+
+def test_server_config_round_trip(tmp_path: Path) -> None:
+    from privyx.app import Privyx
+    from privyx.config.schema import ServerConfig
+
+    config = Privyx().config
+    path = tmp_path / "server.yaml"
+    assert config.get("server.max_in_flight") is None
+    assert config.explain("server.max_in_flight").value is None
+    assert "max_in_flight" not in config.get("server")
+    config.set("server", config.get("server"), file=path)
+    assert load_config(path).server == ServerConfig()
+    for server in [ServerConfig(), ServerConfig(max_in_flight=2)]:
+        assert ServerConfig.model_validate(server.model_dump()) == server

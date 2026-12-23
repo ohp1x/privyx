@@ -154,3 +154,80 @@ async def test_dropped_streams_leave_no_session(mode: str, path: str, early: boo
     assert len(responses) == STREAMS
     assert all(r["aborted"] for r in responses)
     assert not any(r["event"] == "proxy.error" for r in records)
+
+
+@pytest.mark.parametrize("mode", ["transparent", "gateway"])
+@pytest.mark.parametrize("limit", [None, 1], ids=["unlimited", "limited"])
+@pytest.mark.parametrize("drop", [False, True], ids=["finished", "disconnected"])
+async def test_in_flight_stream_on_real_connection(
+    mode: str, limit: int | None, drop: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from privyx.app import Privyx
+
+    release = asyncio.Event()
+    calls = []
+
+    async def upstream(request: httpx.Request) -> httpx.Response:
+        calls.append(request.url.path)
+        if len(calls) > 1:
+            return httpx.Response(200, content=b"ok")
+
+        async def frames() -> AsyncIterator[bytes]:
+            yield FRAME
+            await release.wait()
+
+        return httpx.Response(200, headers={"content-type": "text/event-stream"}, content=frames())
+
+    monkeypatch.setattr(
+        "privyx.proxy._pipeline.upstream_client",
+        lambda **_: httpx.AsyncClient(transport=httpx.MockTransport(upstream)),
+    )
+
+    def wrap_errors(app: Any) -> Any:
+        async def middleware(scope: Any, receive: Any, send: Any) -> None:
+            try:
+                await app(scope, receive, send)
+            except Exception as exc:
+                raise RuntimeError("request failed") from exc
+
+        return middleware
+
+    px = Privyx(
+        proxy={"mode": mode},
+        server={} if limit is None else {"max_in_flight": limit},
+        vault={"type": "memory"},
+        features={"audit": False},
+        anchor={"secret": ""},
+    )
+    px.add_middleware(wrap_errors)
+    app = px.asgi()
+    with socket.create_server(("127.0.0.1", 0)) as sock:
+        server = uvicorn.Server(uvicorn.Config(app, log_level="warning"))
+        serving = asyncio.create_task(server.serve(sockets=[sock]))
+        try:
+            async with httpx.AsyncClient(
+                base_url=f"http://127.0.0.1:{sock.getsockname()[1]}"
+            ) as client:
+                async with client.stream("POST", "/v1/messages", json=BODY) as stream:
+                    chunks = stream.aiter_bytes()
+                    assert await anext(chunks)
+                    second = await client.post("/v1/messages", json=BODY)
+                    assert second.status_code == (503 if limit else 200)
+                    if limit:
+                        assert second.content == b""
+                    assert len(calls) == (1 if limit else 2)
+                    assert (await client.get("/health")).status_code == 200
+                    if not drop:
+                        release.set()
+                        async for _ in chunks:
+                            pass
+                for _ in range(100):
+                    response = await client.post("/v1/messages", json=BODY)
+                    if response.status_code != 503:
+                        break
+                    await asyncio.sleep(0.01)
+                assert response.status_code == 200
+        finally:
+            release.set()
+            server.should_exit = True
+            await serving
