@@ -13,7 +13,7 @@ import time
 import zipfile
 from collections import Counter
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -176,7 +176,9 @@ class Sessions:
 
         totals = AuditStats()
         for event in events:
-            totals.add(event)
+            # An event that cannot be counted is still evidence in events.jsonl.
+            with suppress(KeyError, TypeError, ValueError):
+                totals.add(event)
         stamps = [e["ts"] for e in [*events, *transcript] if isinstance(e.get("ts"), int | float)]
         summary = {
             "session_id": session_id,

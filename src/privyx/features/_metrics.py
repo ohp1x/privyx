@@ -50,8 +50,8 @@ class AuditStats:
         event_count = self.events[event] + 1
         if event == "session.transform":
             # Either update can fail. Stage only this record's keys before applying both.
-            entities = _count_updates(self.entities, record.get("entity_counts") or {})
-            detector = _count_updates(self.detector, record.get("detector_counts") or {})
+            entities = _count_updates(self.entities, record.get("entity_counts"))
+            detector = _count_updates(self.detector, record.get("detector_counts"))
             dict.update(self.entities, entities)
             dict.update(self.detector, detector)
         elif event == "session.restore":
@@ -124,15 +124,22 @@ class AuditStats:
         return "\n".join(lines) + "\n"
 
 
-def _count_updates(totals: Counter[str], counts: Any) -> Mapping[str, int]:
-    """Compute the affected values with the same rules as Counter.update."""
-    if isinstance(counts, Mapping):
-        if not totals or not counts:
-            return counts
-        return {key: count + totals.get(key, 0) for key, count in counts.items()}
+def _count_updates(totals: Counter[str], counts: Any) -> dict[str, int]:
+    """Validate a record's counts and compute their updated totals without mutation."""
+    if counts is None:
+        return {}
+    if not isinstance(counts, Mapping):
+        raise TypeError("audit counts must be a mapping")
     updates: dict[str, int] = {}
-    for key in counts:
-        updates[key] = updates.get(key, totals.get(key, 0)) + 1
+    for key, count in counts.items():
+        if (
+            not isinstance(key, str)
+            or not isinstance(count, int)
+            or isinstance(count, bool)
+            or count < 0
+        ):
+            raise ValueError("audit counts must be nonnegative integers keyed by strings")
+        updates[key] = totals.get(key, 0) + count
     return updates
 
 

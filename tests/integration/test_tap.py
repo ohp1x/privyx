@@ -146,6 +146,58 @@ async def test_audit_watch_shows_what_masking_changed(tmp_path: Path) -> None:
     assert one.output == ""
 
 
+@pytest.mark.parametrize("reverse", [False, True], ids=["invalid-first", "invalid-last"])
+@pytest.mark.parametrize(
+    "malformed",
+    [
+        {"entity_counts": {}, "detector_counts": {"llm_calls": "bad"}},
+        {"entity_counts": {"EMAIL": 99}, "detector_counts": []},
+        {"entity_counts": {"EMAIL": "bad"}, "detector_counts": {"llm_calls": 1}},
+    ],
+    ids=["detector-value", "detector-shape", "entity-value"],
+)
+def test_forensic_export_keeps_events_with_invalid_counts(
+    tmp_path: Path, reverse: bool, malformed: dict[str, object]
+) -> None:
+    import zipfile
+
+    rows = [
+        {"event": "session.transform", "session_id": "ses_a", "ts": 1, **malformed},
+        {
+            "event": "session.transform",
+            "session_id": "ses_a",
+            "ts": 2,
+            "entity_counts": {"EMAIL": 2},
+        },
+    ]
+    if reverse:
+        rows.reverse()
+    audit = tmp_path / "audit.log"
+    original = "".join(json.dumps(row) + "\n" for row in rows)
+    audit.write_text(original, encoding="utf-8")
+    config = tmp_path / "c.yaml"
+    config.write_text(
+        f"features:\n  audit:\n    path: {audit}\nproxy:\n  tap_dir: {tmp_path / 'tap'}\n",
+        encoding="utf-8",
+    )
+    out = tmp_path / "case.zip"
+    result = CliRunner().invoke(
+        cli, ["-c", str(config), "session", "export", "ses_a", "--forensic", "-o", str(out)]
+    )
+
+    assert result.exit_code == 0, result.output
+    assert "2 event(s)" in result.output
+    with zipfile.ZipFile(out) as archive:
+        summary = json.loads(archive.read("summary.json"))
+        events = [json.loads(line) for line in archive.read("events.jsonl").splitlines()]
+        assert archive.read("transcript.jsonl") == b""
+    assert events == rows
+    assert audit.read_text(encoding="utf-8") == original
+    assert summary["entities_masked"] == {"EMAIL": 2}
+    assert summary["events"] == {"session.transform": 1}
+    assert (summary["first_ts"], summary["last_ts"]) == (1, 2)
+
+
 def test_forensic_export_keeps_only_the_masked_side(tmp_path: Path) -> None:
     import asyncio
     import io

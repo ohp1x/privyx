@@ -1445,11 +1445,25 @@ def test_audit_stats_since_uses_an_inclusive_cutoff(
     assert summary["skipped"] == 0
 
 
-def test_audit_stats_excludes_skipped_records(runner: CliRunner, tmp_path: Path) -> None:
+@pytest.mark.parametrize("invalid_first", [True, False], ids=["invalid-first", "invalid-last"])
+def test_audit_stats_excludes_skipped_records(
+    runner: CliRunner, tmp_path: Path, invalid_first: bool
+) -> None:
     log = tmp_path / "audit.log"
     valid = [
         {"ts": 1, "event": "proxy.response", "duration_ms": 100, "usage": {"input": 2}},
-        {"ts": 2, "event": "session.transform", "entity_counts": {"EMAIL": 1}},
+        {
+            "ts": 2,
+            "event": "session.transform",
+            "entity_counts": {"EMAIL": 1},
+            "detector_counts": {"llm_calls": 1},
+        },
+        {
+            "ts": 2.5,
+            "event": "session.transform",
+            "entity_counts": {"EMAIL": 2, "PERSON": 1},
+            "detector_counts": {"llm_calls": 2},
+        },
         {"ts": 3, "event": "session.restore", "transformations": 2},
         {"ts": 4, "event": "proxy.error", "phase": "upstream"},
     ]
@@ -1461,6 +1475,18 @@ def test_audit_stats_excludes_skipped_records(runner: CliRunner, tmp_path: Path)
             "entity_counts": {"EMAIL": 9},
             "detector_counts": 1,
         },
+        {
+            "ts": 6.5,
+            "event": "session.transform",
+            "entity_counts": {"EMAIL": 9, "PERSON": "bad"},
+            "detector_counts": {"llm_calls": 9},
+        },
+        {
+            "ts": 6.75,
+            "event": "session.transform",
+            "entity_counts": {"EMAIL": 9},
+            "detector_counts": {"llm_calls": "bad"},
+        },
         {"ts": 7, "event": "session.restore", "transformations": "bad"},
         {"ts": 0, "event": "proxy.error", "phase": ["upstream"]},
     ]
@@ -1469,15 +1495,55 @@ def test_audit_stats_excludes_skipped_records(runner: CliRunner, tmp_path: Path)
     clean = runner.invoke(cli, [*args, "--json"])
     assert clean.exit_code == 0, clean.output
 
-    log.write_text("\n".join(map(json.dumps, [*valid, *invalid])) + "\n", encoding="utf-8")
+    clean_summary = json.loads(clean.stdout)
+    assert clean_summary["entities"] == {"EMAIL": 3, "PERSON": 1}
+    assert clean_summary["detector"] == {"llm_calls": 3}
+    assert clean_summary["events"]["session.transform"] == 2
+    assert (clean_summary["first"], clean_summary["last"]) == (1, 4)
+    assert clean_summary["skipped"] == 0
+
+    records = [*invalid, *valid] if invalid_first else [*valid, *invalid]
+    log.write_text("\n".join(map(json.dumps, records)) + "\n", encoding="utf-8")
     mixed = runner.invoke(cli, [*args, "--json"])
     assert mixed.exit_code == 0, mixed.output
-    assert json.loads(mixed.stdout) == {**json.loads(clean.stdout), "skipped": len(invalid)}
+    assert json.loads(mixed.stdout) == {**clean_summary, "skipped": len(invalid)}
 
     human = runner.invoke(cli, args)
     assert human.exit_code == 0, human.output
     assert "Responses:  1 (avg 0.10s)" in human.output
-    assert "Skipped 4 unreadable line(s)" in human.stderr
+    assert "Masked:     4 entities" in human.stdout
+    assert f"Skipped {len(invalid)} unreadable line(s)" in human.stderr
+
+
+@pytest.mark.parametrize("invalid_first", [True, False], ids=["invalid-first", "invalid-last"])
+@pytest.mark.parametrize("field", ["entity_counts", "detector_counts"])
+def test_audit_stats_rejects_malformed_transform_counts(
+    runner: CliRunner, tmp_path: Path, field: str, invalid_first: bool
+) -> None:
+    log = tmp_path / "audit.log"
+    valid = {"event": "session.transform", "ts": 2, "entity_counts": {"EMAIL": 2}}
+    invalid = {"event": "session.transform", "ts": 1, "entity_counts": {"EMAIL": 9}}
+    key = "EMAIL" if field == "entity_counts" else "llm_calls"
+    invalid[field] = {key: "bad"}
+    records = [invalid, valid] if invalid_first else [valid, invalid]
+    log.write_text("\n".join(map(json.dumps, records)) + "\n", encoding="utf-8")
+
+    args = ["audit", "stats", str(log)]
+    result = runner.invoke(cli, [*args, "--json"])
+    assert result.exit_code == 0, result.output
+    summary = json.loads(result.stdout)
+    assert summary["entities"] == {"EMAIL": 2}
+    assert summary["detector"] == {}
+    assert summary["events"] == {"session.transform": 1}
+    assert (summary["first"], summary["last"]) == (2, 2)
+    assert summary["skipped"] == 1
+
+    human = runner.invoke(cli, args)
+    assert human.exit_code == 0, human.output
+    assert "Masked:     2 entities" in human.stdout
+    assert "Events:     1" in human.stdout
+    assert "Skipped 1 unreadable line(s)" in human.stderr
+    assert "bad" not in human.output
 
 
 def test_audit_stats_reads_the_configured_path(

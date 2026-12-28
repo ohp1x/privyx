@@ -72,6 +72,9 @@ writes a zip archive, owner-only and never over an existing file, with:
 | `transcript.jsonl` | From the tap: each request as sent upstream and each reply as the upstream sent it. The `before` and `restored` sides are left out. |
 | `summary.json` | Time span, event counts, entity types masked, tokens, errors, and the vault's mapping count. |
 
+An audit event with malformed counts is kept in `events.jsonl` but does not
+contribute to the counts in `summary.json`.
+
 The archive holds no original value Privyx masked. It holds what went over
 the network, so a value Privyx did not detect is in it as it was sent. Without
 the tap, `transcript.jsonl` is empty.
