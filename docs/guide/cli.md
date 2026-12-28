@@ -463,7 +463,7 @@ cat events.jsonl | privyx mask --map map.json -f jsonl -i - -o masked.jsonl
 | `-o`, `--output FILE` | Output file. Default: standard output. |
 | `-f`, `--format` | `auto` (default, from the file extension), `text`, `json`, or `jsonl`. |
 | `--path` | Only mask under this JSON path, e.g. `$.messages`. Repeatable. |
-| `--stream` | Mask standard input a line at a time; see [`privyx mask --stream`](#privyx-mask-stream). |
+| `--stream` | Mask plain-text standard input a line at a time; see [`privyx mask --stream`](#privyx-mask-stream). |
 
 Use one map path, or symbolic links to it. `mask --map` replaces the map
 atomically and refuses to update a file with multiple hard links (to prevent
@@ -508,7 +508,9 @@ your-tool | privyx unmask --stream --session logs
 `mask --stream` that is still masking into the same session, and stops with an
 error once the session is deleted or expires. `--stream` reads standard input
 and writes standard output, so it cannot be combined with `--map`, `-i`, `-o`,
-or `--path`.
+or `--path`. Both streaming commands process plain text only: omit `--format`
+or use `auto` or `text`. Explicit `json` and `jsonl` formats require
+whole-document mode, without `--stream`.
 
 Lines are masked one by one, so a value split across lines, such as a PEM
 private key, is not seen whole: use `privyx mask` for those.

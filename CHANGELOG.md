@@ -29,6 +29,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **CLI:** `detect --transform` and `--explain --transform` reuse one detector result, so the preview agrees with the reported decision
 - **Proxy:** count streamed restoration replacements once, including literal operators, and omit discarded restores from totals
 - **CLI:** forensic exports publish a complete archive without overwriting evidence, and failed writes leave the destination available for retry
+- **CLI:** reject JSON and JSONL formats with `mask --stream` and `unmask --stream` instead of treating structured input as plain text
 
 ## [0.4.12] - 2026-12-23
 

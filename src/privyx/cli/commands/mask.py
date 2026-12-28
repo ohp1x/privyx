@@ -52,7 +52,8 @@ def _common_options(fn: Callable[..., None]) -> Callable[..., None]:
             "fmt",
             type=click.Choice(_FORMATS),
             default="auto",
-            help="Input format; 'auto' guesses from the input file's extension",
+            help="Input format; 'auto' guesses from the input file's extension. "
+            "--stream accepts auto or text only.",
         ),
         click.option(
             "--path",
@@ -65,7 +66,7 @@ def _common_options(fn: Callable[..., None]) -> Callable[..., None]:
         click.option(
             "--stream",
             is_flag=True,
-            help="Read stdin and write each line as soon as it is read (needs a vault session).",
+            help="Read plain-text stdin and write each line as it is read (needs a vault session).",
         ),
     ]
     for option in reversed(options):
@@ -105,7 +106,7 @@ def mask(
     from privyx.core import PrivyxError
 
     if stream:
-        _stream_only(text, input_path, output_path, map_path, paths)
+        _stream_only(text, input_path, output_path, map_path, paths, fmt)
         _run_stream(session_id, restore=False)
         return
     try:
@@ -173,7 +174,7 @@ def unmask(
     from privyx.core import PrivyxError
 
     if stream:
-        _stream_only(text, input_path, output_path, map_path, paths)
+        _stream_only(text, input_path, output_path, map_path, paths, fmt)
         if not session_id:
             click.echo("Error: unmask --stream needs --session ID", err=True)
             sys.exit(1)
@@ -284,8 +285,13 @@ def _stream_only(
     output_path: str | None,
     map_path: str | None,
     paths: tuple[str, ...],
+    fmt: str,
 ) -> None:
     """Refuse the options of a whole document with ``--stream``, which reads stdin to stdout."""
+    if fmt in ("json", "jsonl"):
+        raise click.UsageError(
+            f"--stream supports plain text only: --format {fmt} is not supported"
+        )
     given = [
         name
         for name, value in (
