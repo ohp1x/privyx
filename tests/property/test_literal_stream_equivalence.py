@@ -73,8 +73,10 @@ def test_stream_equals_batch_and_the_original(
     masked, session = _mask(operator, text)
     assume(session.mapping)
 
-    batch = asyncio.run(operator.deanonymize(masked, session, Context())).text
-    stream = StreamingDeanonymizer(session.mapping)
+    batch = asyncio.run(operator.deanonymize(masked, session, Context()))
+    restored = []
+    stream = StreamingDeanonymizer(session.mapping, on_restore=lambda: restored.append(1))
     streamed = "".join([stream.feed(c) for c in _chunk(masked, sizes)] + [stream.flush()])
 
-    assert streamed == batch == text
+    assert streamed == batch.text == text
+    assert len(restored) == len(batch.transformations)

@@ -29,7 +29,8 @@ pseudonyms for :class:`StreamingDeanonymizer`, or the token codec for
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 
 from privyx.streaming.recognizer import CodecRecognizer, Recognizer, TrieRecognizer
 from privyx.token.codec import FormatCodec, TokenIds
@@ -42,8 +43,16 @@ class StreamDeanonymizer:
     :class:`TokenStreamProcessor` (codec-syntax matching) give it its recognizer.
     """
 
-    def __init__(self, recognizer: Recognizer) -> None:
+    def __init__(
+        self,
+        recognizer: Recognizer,
+        *,
+        on_match: Callable[[], None] | None = None,
+        count_matches: bool = True,
+    ) -> None:
         self._recognizer = recognizer
+        self._on_match = on_match
+        self._count_matches = count_matches and on_match is not None
         self._pending = ""
         # The character before the pending text: a recognizer may need to see
         # what a token follows (a bare token starts at a word boundary).
@@ -58,6 +67,33 @@ class StreamDeanonymizer:
         out = self._scan("", final=True)
         self._before = ""  # the next text starts afresh
         return out
+
+    @contextmanager
+    def defer_restores(self) -> Iterator[Callable[[], None]]:
+        """Hold counts while building output that may be discarded; commit when kept."""
+        callback = self._on_match
+        pending = 0
+
+        def hold() -> None:
+            nonlocal pending
+            pending += 1
+
+        def commit() -> None:
+            nonlocal pending
+            if callback is not None:
+                for _ in range(pending):
+                    callback()
+            pending = 0
+
+        self._on_match = hold if callback is not None else None
+        try:
+            yield commit
+        finally:
+            self._on_match = callback
+
+    def _record_match(self) -> None:
+        if self._on_match is not None:
+            self._on_match()
 
     def _scan(self, chunk: str, final: bool) -> str:
         text = self._before + self._pending + chunk
@@ -86,6 +122,8 @@ class StreamDeanonymizer:
             if match is not None:
                 matched, replacement = match
                 out.append(replacement)
+                if self._count_matches:
+                    self._record_match()
                 i += len(matched)
                 continue
             out.append(text[i])
@@ -99,10 +137,14 @@ class StreamingDeanonymizer(StreamDeanonymizer):
 
     Args:
         mapping: Optional initial pseudonym → original mapping.
+        on_restore: Called once for each replacement appended to the output,
+            not for a possible match held back across chunks.
     """
 
-    def __init__(self, mapping: dict[str, str] | None = None) -> None:
-        super().__init__(TrieRecognizer(mapping))
+    def __init__(
+        self, mapping: dict[str, str] | None = None, *, on_restore: Callable[[], None] | None = None
+    ) -> None:
+        super().__init__(TrieRecognizer(mapping), on_match=on_restore)
 
 
 class TokenStreamProcessor(StreamDeanonymizer):
@@ -112,6 +154,7 @@ class TokenStreamProcessor(StreamDeanonymizer):
         codec: The token codec (syntax authority).
         resolve: Maps a token's text to its original value, or ``None`` if unknown.
         ids: The session's tokens by id, to restore an id written on its own.
+        on_restore: Called for a committed replacement, not an unknown token.
     """
 
     def __init__(
@@ -119,5 +162,18 @@ class TokenStreamProcessor(StreamDeanonymizer):
         codec: FormatCodec,
         resolve: Callable[[str], str | None],
         ids: TokenIds | None = None,
+        *,
+        on_restore: Callable[[], None] | None = None,
     ) -> None:
-        super().__init__(CodecRecognizer(codec, resolve, ids))
+        # The codec consumes unknown tokens unchanged. A known token can also
+        # map to its own text, so count successful resolutions, not text changes.
+        def counted(token: str) -> str | None:
+            original = resolve(token)
+            if original is not None:
+                self._record_match()
+            return original
+
+        lookup = resolve if on_restore is None else counted
+        super().__init__(
+            CodecRecognizer(codec, lookup, ids), on_match=on_restore, count_matches=False
+        )

@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any
 
 from privyx.core import walk_sync
 from privyx.dialects._base import CONTENT_KEYS, PREFIX_KEYS, Dialect
+from privyx.streaming import counted_object
 
 if TYPE_CHECKING:
     from privyx.streaming import ObjectStream, StreamDeanonymizer
@@ -62,9 +63,9 @@ class OllamaStream:
     def feed(self, payload: Any) -> list[Any]:
         """Restore one line's object; return the objects to send in its place."""
         if not isinstance(payload, dict):
-            return [self._whole(payload)]
+            return [counted_object(self._whole(payload))]
         if "error" in payload:
-            return self.flush() + [self._whole(payload)]
+            return self.flush() + [counted_object(self._whole(payload))]
         message = payload.get("message")
         self._chat = isinstance(message, dict)
         self._model = payload.get("model", self._model)
@@ -84,9 +85,9 @@ class OllamaStream:
                 out[name] += self._flush(name)
         rebuilt = self._fill(holder, names, out)
         if holder is payload:
-            return [rebuilt]
+            return [counted_object(rebuilt)]
         rest = self._whole({k: v for k, v in payload.items() if k != "message"})
-        return [{k: rebuilt if k == "message" else rest[k] for k in payload}]
+        return [counted_object({k: rebuilt if k == "message" else rest[k] for k in payload})]
 
     def flush(self) -> list[Any]:
         """The text still held back, as one more object, or nothing."""
@@ -97,7 +98,7 @@ class OllamaStream:
             return []
         body = {"message": {"role": "assistant", **tails}} if self._chat else tails
         head = {"model": self._model} if self._model is not None else {}
-        return [{**self._whole(head), **body, "done": False}]
+        return [counted_object({**self._whole(head), **body, "done": False})]
 
     def _fill(self, holder: dict[str, Any], names: tuple[str, ...], out: dict[str, str]) -> Any:
         """``holder`` restored, with ``out`` in its text fields."""

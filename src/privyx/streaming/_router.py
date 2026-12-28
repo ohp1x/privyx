@@ -29,6 +29,13 @@ from dataclasses import replace
 from typing import TYPE_CHECKING, Any, Protocol
 
 from privyx.core import walk_sync
+from privyx.streaming._accounting import (
+    account_unframed,
+    counted_frame,
+    remember_frames,
+    render_object,
+    uncounted_frame,
+)
 from privyx.streaming.deanonymizer import (
     StreamDeanonymizer,
     StreamingDeanonymizer,
@@ -101,7 +108,7 @@ class StreamRouter:
         out: list[str] = []
         for event in self._decoder.feed(text):
             out.extend(self._handle(event))
-        return out
+        return remember_frames(out)
 
     def flush(self) -> list[str]:
         """Drain every buffer at end of stream, in the correct order."""
@@ -110,11 +117,11 @@ class StreamRouter:
         # decoder's residue.
         for event in self._decoder.feed(self._utf8.decode(b"", final=True)) + self._decoder.flush():
             out.extend(self._handle(event))
-        out.extend(self._flush_text_tail())
-        out.extend(self._flush_held())
+        out.extend(account_unframed(self._flush_text_tail()))
+        out.extend(account_unframed(self._flush_held()))
         out.extend(self._pending_terminal)
         self._pending_terminal = []
-        return out
+        return remember_frames(out)
 
     # -- what a format changes ---------------------------------------------
 
@@ -122,10 +129,10 @@ class StreamRouter:
         """The frames for one event: here its data is text, restored as it arrives."""
         delta = event.data
         if not delta:
-            return self._passthrough(event)
+            return remember_frames(self._passthrough(event))
         self._text_template = event
         out = self._text.feed(delta)
-        return [self._wrap_text(out, event)] if out else []
+        return remember_frames([counted_frame(self._wrap_text(out, event))] if out else [])
 
     def _wrap_text(self, text: str, template: SSEEvent) -> str:
         """``text`` as a frame like ``template``, the latest event of visible text."""
@@ -135,8 +142,8 @@ class StreamRouter:
         """Held-back visible text, as frames."""
         tail = self._text.flush()
         if tail and self._text_template is not None:
-            return [self._wrap_text(tail, self._text_template)]
-        return []
+            return remember_frames([counted_frame(self._wrap_text(tail, self._text_template))])
+        return remember_frames([])
 
     def _flush_held(self) -> list[str]:
         """Whatever else the format holds back at the end, such as buffered tool calls."""
@@ -147,12 +154,12 @@ class StreamRouter:
     def _handle(self, event: SSEEvent) -> list[str]:
         if event.comment is not None:
             # A keep-alive may come in the middle of a token: held-back text stays held.
-            return [event.to_str()]
+            return [uncounted_frame(event.to_str())]
         if event.data.strip() == DONE:
             self._hold_terminal(event)
             frames: list[str] = []
         else:
-            frames = self._event(event)
+            frames = account_unframed(self._event(event))
         # An event held back, or rebuilt without them, still moves the client's id.
         unsent = [
             line
@@ -160,14 +167,17 @@ class StreamRouter:
             if not any(line in frame.split("\n") for frame in frames)
         ]
         if unsent:
-            frames = [*frames, SSEEvent(data="", comment="\n".join(unsent)).to_str()]
+            frames = [
+                *frames,
+                uncounted_frame(SSEEvent(data="", comment="\n".join(unsent)).to_str()),
+            ]
         # A format keeps the event as a template: later frames must not repeat them.
         event.id = event.retry = None
         return frames
 
     def _hold_terminal(self, event: SSEEvent) -> None:
         """Keep ``event`` for the end, without its id and retry, which go out now."""
-        self._pending_terminal.append(replace(event, id=None, retry=None).to_str())
+        self._pending_terminal.append(uncounted_frame(replace(event, id=None, retry=None).to_str()))
 
     def _passthrough(self, event: SSEEvent, *, drain: bool = True) -> list[str]:
         """Forward an event that is not restored delta by delta.
@@ -178,8 +188,8 @@ class StreamRouter:
         arrive *between* the chunks of a single token, where flushing would
         split it.
         """
-        out = self._flush_text_tail() if drain else []
-        out.append(self._restore_event(event).to_str())
+        out = account_unframed(self._flush_text_tail()) if drain else []
+        out.append(counted_frame(self._restore_event(event).to_str()))
         return out
 
     def _restore_full(self, text: str) -> str:
@@ -224,23 +234,29 @@ class LineRouter:
         """Feed one raw upstream chunk; return the lines it completes."""
         text = self._utf8.decode(chunk) if isinstance(chunk, (bytes, bytearray)) else chunk
         *lines, self._buffer = (self._buffer + text).split("\n")
-        return [out for line in lines for out in self._line(line)]
+        return remember_frames([out for line in lines for out in self._line(line)])
 
     def flush(self) -> list[str]:
         """The last line, if it came without a newline, and any held-back text."""
         rest = self._buffer + self._utf8.decode(b"", final=True)
         self._buffer = ""
         out = self._line(rest) if rest.strip() else []
-        return out + [dumps(obj) + "\n" for obj in self._objects.flush()]
+        return remember_frames(out + self._frames(self._objects.flush()))
+
+    @staticmethod
+    def _frames(objects: list[Any]) -> list[str]:
+        return account_unframed(
+            [render_object(obj, lambda value: dumps(value) + "\n") for obj in objects]
+        )
 
     def _line(self, line: str) -> list[str]:
         if not line.strip():
-            return [line + "\n"]
+            return [uncounted_frame(line + "\n")]
         try:
             payload = json.loads(line)
         except ValueError:
-            return [dumps(obj) + "\n" for obj in self._objects.flush()] + [line + "\n"]
-        return [dumps(obj) + "\n" for obj in self._objects.feed(payload)]
+            return self._frames(self._objects.flush()) + [uncounted_frame(line + "\n")]
+        return self._frames(self._objects.feed(payload))
 
 
 def resolver_for(operator: Operator, mapping: dict[str, str]) -> Callable[[str], str | None]:
@@ -259,21 +275,24 @@ def select_processor_factory(
     codec: FormatCodec,
     resolve: Callable[[str], str | None],
     mapping: dict[str, str],
+    *,
+    on_restore: Callable[[], None] | None = None,
 ) -> Callable[[], StreamDeanonymizer]:
     """Choose the streaming restorer for ``operator``.
 
     An operator whose :attr:`~privyx.operators.Operator.stream_restore` is
-    ``"literal"`` (faker) substitutes ordinary text, so a stream is reversed by
+    ``"literal"`` (faker, partial, fpe) substitutes ordinary text, so a stream is reversed by
     matching the exact values with a trie seeded from this session's ``mapping``.
     Everything else restores by codec syntax (pseudonym, hash) — the default.
+    ``on_restore`` accounts for committed replacements in either processor.
     """
     if operator.stream_restore == "literal":
-        return lambda: StreamingDeanonymizer(mapping)
+        return lambda: StreamingDeanonymizer(mapping, on_restore=on_restore)
     # A token's id may be written alone.  The session's tokens are indexed once
     # for all of this stream's processors, and again on its next stream: keep
     # the index with the session if a long one ever makes that show.
     ids = codec.ids(mapping)
-    return lambda: TokenStreamProcessor(codec, resolve, ids)
+    return lambda: TokenStreamProcessor(codec, resolve, ids, on_restore=on_restore)
 
 
 def restore_chunks(chunks: list[Any], objects: ObjectStream) -> list[Any]:

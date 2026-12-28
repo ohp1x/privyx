@@ -40,6 +40,7 @@ import zlib
 from collections.abc import AsyncIterator, Callable, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
+from functools import partial
 from inspect import signature
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
@@ -89,8 +90,10 @@ from privyx.proxy._upstream import (
     upstream_failure,
 )
 from privyx.streaming import (
+    FrameAccounting,
     LineRouter,
     StreamRouter,
+    frame_restorations,
     resolver_for,
     restore_chunks,
     select_processor_factory,
@@ -990,6 +993,7 @@ class Pipeline:
         status = response.status_code
         frames = 0
         restored = _Restored()
+        accounting = FrameAccounting()
         meter = UsageMeter()
         # What the tap keeps, when it is on: the upstream's bytes and ours.
         tapped: tuple[list[bytes], list[str]] | None = ([], []) if self._tap and dialect else None
@@ -1027,12 +1031,14 @@ class Pipeline:
             tracing.end(restore_span, error=failure)
 
         async with self._delivering(exchange, response, "stream", ended, meter):
-            # Count restores by wrapping the resolver: a non-None lookup is one
-            # pseudonym reversed.  (Covers the codec path — pseudonym/hash/encrypt;
-            # faker's literal trie restore does not consult ``resolve``.)
-            resolve = restored.counting(resolver_for(self._engine.operator, mapping))
+            # Built-in processors count committed replacements, not speculative
+            # lookups. Preserve counted resolution for dialects using it directly.
+            resolve = resolver_for(self._engine.operator, mapping)
+            counted_resolve = accounting.counting(resolve)
             codec = self._engine.codec
-            make = select_processor_factory(self._engine.operator, codec, resolve, mapping)
+            make = select_processor_factory(
+                self._engine.operator, codec, resolve, mapping, on_restore=accounting.record
+            )
             router: StreamRouter | LineRouter
             if lines and dialect is not None:
                 objects = _objects(dialect, make)
@@ -1040,11 +1046,11 @@ class Pipeline:
                     raise TypeError(f"dialect {dialect.name!r} streams objects it cannot restore")
                 router = LineRouter(objects)
             elif dialect is not None:
-                router = dialect.stream(codec, resolve, make)
+                router = dialect.stream(codec, counted_resolve, make)
                 if json_text:
                     router.json_text = True
             else:
-                router = StreamRouter(codec, resolve, make)
+                router = StreamRouter(codec, counted_resolve, make)
             # Until its first byte that is not blank, a reply labelled SSE may
             # still be one JSON body, as some gateways answer a request that
             # asks for no stream: that is read whole, and restored as one.
@@ -1070,25 +1076,33 @@ class Pipeline:
                         if not self._forward and raw.lstrip()[:1] in (b"{", b"["):
                             body = [raw]
                             continue
-                    for out in router.feed(raw):
+                    for out in accounting.build(partial(router.feed, raw)):
+                        text = str(out)
                         frames += 1
                         if tapped is not None:
-                            tapped[1].append(out)
-                        yield out
+                            tapped[1].append(text)
+                        restored.count += frame_restorations(out)
+                        yield text
             except httpx.RequestError as exc:
                 if self._forward or not json_text or body is not None:
                     raise
                 read_failure = exc
 
             if body is None:
-                tail = router.flush()
+                tail = accounting.build(router.flush)
             else:
-                tail = [_restore_document(b"".join(body), dialect, make, meter, json_text)]
+                tail = [
+                    accounting.frame(
+                        _restore_document(b"".join(body), dialect, make, meter, json_text)
+                    )
+                ]
             for out in tail:
+                text = str(out)
                 frames += 1
                 if tapped is not None:
-                    tapped[1].append(out)
-                yield out
+                    tapped[1].append(text)
+                restored.count += frame_restorations(out)
+                yield text
             if read_failure is not None:
                 raise read_failure
 
@@ -1229,8 +1243,10 @@ class Pipeline:
         assert dialect is not None and sid is not None and session is not None
         operator, mapping = self._engine.operator, session.mapping
         counted = _Restored()
-        resolve = counted.counting(resolver_for(operator, mapping))
-        make = select_processor_factory(operator, self._engine.codec, resolve, mapping)
+        resolve = resolver_for(operator, mapping)
+        make = select_processor_factory(
+            operator, self._engine.codec, resolve, mapping, on_restore=counted.record
+        )
         objects = _objects(dialect, make)
         if objects is None:
             return None
@@ -1240,20 +1256,14 @@ class Pipeline:
 
 
 class _Restored:
-    """How many pseudonyms a resolver reversed."""
+    """How many substitutes a response restored."""
 
     def __init__(self) -> None:
         self.count = 0
 
-    def counting(self, resolve: Callable[[str], str | None]) -> Callable[[str], str | None]:
-        """``resolve``, counting each token it finds a value for."""
-
-        def counted(token: str) -> str | None:
-            original = resolve(token)
-            self.count += original is not None
-            return original
-
-        return counted
+    def record(self) -> None:
+        """Count one committed replacement."""
+        self.count += 1
 
 
 def _objects(dialect: Dialect, make: Any) -> Any:
