@@ -352,6 +352,8 @@ class ProxyConfig(BaseModel):
     #: Mask each copy of a value a request masked, and refuse the request if
     #: one is still where Privyx does not mask.
     dlp_check: bool = True
+    #: Replace selected old Anthropic tool output with fixed markers.
+    context_pruning: bool = False
     #: Developer tap: each masked exchange before and after masking, one JSONL
     #: file per session in ``tap_dir``.  It holds original values; owner-only.
     tap: bool = False

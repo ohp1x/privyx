@@ -40,6 +40,7 @@ import zlib
 from collections.abc import AsyncIterator, Callable, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
+from inspect import signature
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
@@ -65,6 +66,8 @@ from privyx.events import Headers, RequestEnded, RequestMasked, RequestReceived
 from privyx.observability import tracing
 from privyx.observability.audit import AuditLogger
 from privyx.observability.usage import UsageMeter
+from privyx.proxy._context import MAX_BODY_BYTES as _MAX_PRUNING_BODY_BYTES
+from privyx.proxy._context import prune_context, within_body_limit
 from privyx.proxy._headers import filter_request_headers, filter_response_headers
 from privyx.proxy._mask import (
     _PLAIN,
@@ -229,6 +232,7 @@ class Pipeline:
             ``conversation``.  See :func:`privyx.proxy._session.resolve_session_id`.
         tap: Optional developer tap that records each masked exchange before
             and after masking (``proxy.tap``; see :mod:`privyx.proxy._tap`).
+        context_pruning: Replace selected old Anthropic tool output with markers.
         events: The bus the request events go to, the app's: a listener may
             change a request, refuse it, or answer it.
         metadata_keys, masked_headers: The request keys and headers in which
@@ -268,6 +272,7 @@ class Pipeline:
         events: EventBus | None = None,
         forward: bool = False,
         shield_upstream_close: bool = False,
+        context_pruning: bool = False,
     ) -> None:
         from privyx.dialects import builtins
 
@@ -284,6 +289,7 @@ class Pipeline:
         self._metadata_keys, self._masked_headers = agent_metadata(metadata_keys, masked_headers)
         self._events = events or EventBus()
         self._tap = tap
+        self._context_pruning = context_pruning
         self._audit = audit or AuditLogger()
         self._session_strategy = session_strategy
         routes = routes if routes is not None else ProxyConfig().routes
@@ -415,7 +421,8 @@ class Pipeline:
         body, payload = read
         sid = await self._open_session(exchange, payload)
         dialect = exchange.dialect
-        if dialect is not None and isinstance(payload, dict):
+        received = self._events.wants(RequestReceived)
+        if received and dialect is not None and isinstance(payload, dict):
             answered = await self._received(exchange, payload)
             if answered is not None:
                 return answered
@@ -430,6 +437,7 @@ class Pipeline:
         out_body: Any = body
         json_text = False
         transform_ms: float | None = None
+        pruned = 0
         if isinstance(payload, dict):
             # DLP checks the outgoing headers. The body will be sent as plain JSON.
             out_headers.pop("content-encoding", None)
@@ -446,6 +454,20 @@ class Pipeline:
                 return masked
             transform_ms = _elapsed_ms(transform_start)
             if isinstance(payload, dict):
+                if (
+                    self._context_pruning
+                    and route == "/v1/messages"
+                    and schema == "anthropic"
+                    and exchange.method == "POST"
+                    and len(body) <= _MAX_PRUNING_BODY_BYTES
+                    and not self._events.wants(RequestMasked)
+                ):
+                    from privyx.dialects import AnthropicDialect
+
+                    if type(dialect) is AnthropicDialect and (
+                        not received or within_body_limit(payload)
+                    ):
+                        pruned = prune_context(payload, masked)
                 out_body = json.dumps(masked, ensure_ascii=False).encode("utf-8")
                 json_text = dialect is not None and dialect.reply_text_is_json(masked)
                 if self._tap is not None:
@@ -466,7 +488,7 @@ class Pipeline:
             return response
         try:
             return await self._answer(
-                exchange, response, route, schema, url, transform_ms, json_text
+                exchange, response, route, schema, url, transform_ms, json_text, pruned
             )
         except BaseException:
             # Failed or cancelled before a reply took the response over.
@@ -638,8 +660,6 @@ class Pipeline:
         A listener may change the body and the headers in place; the exchange
         takes them.
         """
-        if not self._events.wants(RequestReceived):
-            return None
         dialect, sid = exchange.dialect, exchange.session_id
         assert dialect is not None and sid is not None
         from privyx.agents import conversation
@@ -815,6 +835,7 @@ class Pipeline:
         url: str,
         transform_ms: float | None,
         json_text: bool,
+        pruned: int,
     ) -> Reply:
         """The reply to ``response``: restored as it streams, restored whole, or relayed."""
         dialect, sid = exchange.dialect, exchange.session_id
@@ -832,7 +853,15 @@ class Pipeline:
             exchange.method.upper() != "HEAD"
         )
         tracing.annotate(exchange.span, **{"privyx.stream": is_stream})
-        self._audit.request(
+        audit_request = self._audit.request
+        pruning_fields = {"pruned_tool_results": pruned} if pruned else {}
+        if pruning_fields:
+            # Older logger overrides may reject the new keyword.
+            try:
+                signature(audit_request).bind_partial(**pruning_fields)
+            except (TypeError, ValueError):
+                pruning_fields.clear()
+        audit_request(
             method=exchange.method,
             # A URL may itself contain PII, in a route's `*` too: the route is
             # recorded, and the route-decision event exposes an unmatched one
@@ -846,6 +875,7 @@ class Pipeline:
             upstream="" if self._forward else urlsplit(url).netloc,
             request_id=exchange.request_id,
             transform_ms=transform_ms,
+            **pruning_fields,
         )
 
         if exchange.method.upper() == "HEAD":

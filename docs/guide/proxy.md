@@ -158,6 +158,35 @@ To send embeddings unmasked instead, give `proxy.routes` without the
 `embeddings` paths; they are then forwarded as sent, or refused with
 `proxy.passthrough_unknown: false`.
 
+### Tool output pruning
+
+Enable pruning for POST requests on the built-in Anthropic `/v1/messages` route.
+
+```yaml
+proxy:
+  context_pruning: true
+```
+
+Privyx keeps the newest group of tool results in full. For older results, it
+can replace a successful result whose text is identical on a later call with
+the same tool name and arguments, including repeated reads of the same file.
+It can also replace a complete, unchained Python traceback of at least 2,048
+characters with a single exception line in a result marked as an error. A fixed
+marker leaves message order, tool call IDs, and block metadata intact.
+
+Pruning accepts a string or a single plain text block as tool output. One
+unsupported result or ambiguous tool call pairing skips pruning for the whole
+history. Requests over 512 messages or 2 MiB of decoded body use ordinary
+masking. The byte limit also applies to the JSON after a `request.received`
+listener changes the body. Token-count requests and requests
+handled by a `request.masked` listener also skip pruning. Masking and the leak
+check run before pruning. Audit records include only the number of replacements
+as pruning metadata. The developer tap and vault continue to follow their
+configured retention behavior.
+
+Pruning changes the history the model sees and can change which prompt prefixes
+the upstream can reuse from its cache.
+
 ### Adding a route
 
 A provider that serves a known format on another path needs a route for it.

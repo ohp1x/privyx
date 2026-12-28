@@ -182,6 +182,7 @@ def build_pipeline(
         strip_prefix=mapping.strip_prefix if mapping.mode == "prefix" else None,
         routes=dict(proxy.routes),
         passthrough_unknown=proxy.passthrough_unknown,
+        context_pruning=proxy.context_pruning,
         forward_client_auth=upstream.forward_client_auth,
         timeout=upstream.timeout,
         connect_timeout=upstream.connect_timeout,

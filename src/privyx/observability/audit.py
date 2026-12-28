@@ -315,6 +315,7 @@ class AuditLogger:
         upstream: str,
         request_id: str | None = None,
         transform_ms: float | None = None,
+        pruned_tool_results: int | None = None,
     ) -> None:
         """The upstream responded with headers.
 
@@ -334,7 +335,7 @@ class AuditLogger:
             stream=stream,
             duration_ms=duration_ms,
             upstream=upstream,
-            **_present(transform_ms=transform_ms),
+            **_present(transform_ms=transform_ms, pruned_tool_results=pruned_tool_results),
         )
 
     def response(

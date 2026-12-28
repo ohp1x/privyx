@@ -648,6 +648,7 @@ inline provider mapping uses its own key.
 | `routes` | twenty-seven paths | Maps each masked request path to a built-in dialect (`openai`, `anthropic`, `responses`, `embeddings`, `gemini`, `ollama`) or one registered by a configured plugin. A `*` matches any characters except `/`. A map given here replaces the default one. See [Routes](proxy.md#routes). |
 | `passthrough_unknown` | `true` | Forward paths not in `routes` unchanged. `false` answers them with `403` instead; enabled by the shipped `configs/strict.yaml`. `doctor` reports route coverage and warns on passthrough. |
 | `dlp_check` | `true` | Mask every copy of a value a request masked wherever it stands in text Privyx masks. Then, before the request goes out, look for every value it masked anywhere else in it (fields that are not masked, URLs, headers other than the credential). One found answers `422` and the request is not forwarded. Only exact signed thinking remembered from an upstream response is reinstated after the check. See [Leak check](masking.md#leak-check). |
+| `context_pruning` | `false` | Replace selected old tool output on the built-in Anthropic Messages route. See [Tool output pruning](proxy.md#tool-output-pruning). |
 | `tap` | `false` | Record each masked exchange before and after masking, for `privyx audit watch`. The files hold original values. See [Session tap](../observability/tap.md). |
 | `tap_dir` | `~/.privyx/tap` | Where the tap writes, one file per session. |
 

@@ -1378,6 +1378,19 @@
             }
           ]
         },
+        "context_pruning": {
+          "title": "Context Pruning",
+          "anyOf": [
+            {
+              "default": false,
+              "type": "boolean"
+            },
+            {
+              "type": "string",
+              "pattern": "\\$\\{"
+            }
+          ]
+        },
         "tap": {
           "title": "Tap",
           "anyOf": [

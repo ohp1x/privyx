@@ -82,8 +82,12 @@ The upstream returned response headers (time to first byte).
 | `stream` | bool | Whether the response is an SSE stream. |
 | `duration_ms` | float | Time to the upstream response **headers** (not the whole stream). |
 | `transform_ms` | float | The part of `duration_ms` spent masking the request (detection, pseudonymization, and the session's vault read and write); the rest is mostly the upstream. Absent when no body was masked (a path outside `proxy.routes`, a body that is not JSON). |
+| `pruned_tool_results` | int | Number of tool results whose text was replaced by a marker with `proxy.context_pruning`. Present only when at least one result was pruned. |
 | `upstream` | string | Upstream host. |
 | `conversation_ref` | string | With [`features.audit.conversation_ref`](#finding-a-conversation): the agent conversation the request belongs to, `c1.<key id>.<32 hex characters>`. Absent when it is off, or the client is not an agent that names its conversation. |
+
+For a custom `AuditLogger.request` override, the proxy passes
+`pruned_tool_results` when the method accepts that keyword.
 
 ### `proxy.passthrough` / `proxy.blocked`
 An unknown route was allowed without body masking or refused with `403`, or
