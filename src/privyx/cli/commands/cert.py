@@ -22,7 +22,7 @@ def cert() -> None:
     """Manage the forward proxy CA and export its public certificate."""
 
 
-def _operate(action: str, *, offline: bool = False) -> ForwardCAStatus:
+def _operate(action: str) -> ForwardCAStatus:
     from importlib.util import find_spec
 
     from privyx.app import Privyx
@@ -35,7 +35,9 @@ def _operate(action: str, *, offline: bool = False) -> ForwardCAStatus:
 
         app = Privyx()
         ca_dir = (
-            app.config.get("proxy.forward.ca_dir") if offline else app.settings.proxy.forward.ca_dir
+            app.config.get("proxy.forward.ca_dir")
+            if action == "status"
+            else app.settings.proxy.forward.ca_dir
         )
         ca = ForwardCA(Path(ca_dir).expanduser())
         try:
@@ -76,7 +78,7 @@ def init() -> None:
 def status(as_json: bool, check_expiry: int | None) -> None:
     """Show the current public certificate's fingerprint and validity."""
     with report_diagnostics() if as_json else nullcontext():
-        current = _operate("status", offline=as_json or check_expiry is not None)
+        current = _operate("status")
     if as_json:
         click.echo(
             json.dumps(
@@ -101,7 +103,9 @@ def status(as_json: bool, check_expiry: int | None) -> None:
 @cert.command()
 def export() -> None:
     """Write only the public CA certificate in PEM format to stdout."""
-    click.echo(_operate("status").public_pem, nl=False)
+    with report_diagnostics():
+        current = _operate("status")
+    click.echo(current.public_pem, nl=False)
 
 
 @cert.command()
