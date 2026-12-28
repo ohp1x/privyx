@@ -20,6 +20,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Proxy:** restore streamed Chat Completions text and tool calls separately for each choice
 - **CLI:** `audit stats` skips malformed transform counts without corrupting valid totals
 - **CLI:** `detect --transform` and `--explain --transform` reuse one detector result, so the preview agrees with the reported decision
+- **Proxy:** count streamed restoration replacements once, including literal operators, and omit discarded restores from totals
 
 ## [0.4.12] - 2026-12-23
 

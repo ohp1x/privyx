@@ -194,11 +194,11 @@ class GeminiStream:
         self._template = {k: payload[k] for k in _TEMPLATE_KEYS if k in payload}
         texts = 0
         emitted = False
-        rebuilt: list[Any] = []
+        pending: list[tuple[Any, list[Any] | None]] = []
         for position, candidate in enumerate(candidates):
             content = candidate.get("content") if isinstance(candidate, dict) else None
             if not isinstance(content, dict) or not isinstance(content.get("parts"), list):
-                rebuilt.append(self._whole(candidate))
+                pending.append((candidate, None))
                 emitted = True
                 continue
             index = candidate.get("index", position)
@@ -217,15 +217,24 @@ class GeminiStream:
                     parts.append({k: text if k == "text" else rest[k] for k in part})
             if candidate.get("finishReason"):
                 parts += self._drain(index)
-            new_content = self._whole({k: v for k, v in content.items() if k != "parts"})
-            new_content["parts"] = parts
-            new_candidate = self._whole({k: v for k, v in candidate.items() if k != "content"})
-            new_candidate["content"] = new_content
-            rebuilt.append({k: new_candidate[k] for k in candidate})
+            pending.append((candidate, parts))
             # Anything but its text (citations, safety ratings) goes out too.
             emitted = emitted or bool(parts) or bool(set(candidate) - {"content", "index"})
         if texts and not emitted and set(payload) <= _REPEATED_KEYS:
             return []  # all of its text is held back, and nothing else is new
+        # Only now restore content and candidate metadata: a held-back chunk
+        # can be dropped entirely, so its unused metadata is not a restore.
+        rebuilt: list[Any] = []
+        for candidate, selected_parts in pending:
+            if selected_parts is None:
+                rebuilt.append(self._whole(candidate))
+                continue
+            content = candidate["content"]
+            new_content = self._whole({k: v for k, v in content.items() if k != "parts"})
+            new_content["parts"] = selected_parts
+            new_candidate = self._whole({k: v for k, v in candidate.items() if k != "content"})
+            new_candidate["content"] = new_content
+            rebuilt.append({k: new_candidate[k] for k in candidate})
         out = self._whole({k: v for k, v in payload.items() if k != "candidates"})
         out["candidates"] = rebuilt
         return [{k: out[k] for k in payload}]

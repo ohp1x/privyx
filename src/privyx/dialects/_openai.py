@@ -122,15 +122,15 @@ class OpenAIStream(StreamRouter):
             # Usage and other envelopes do not terminate a choice.
             return self._passthrough(event, drain=False)
 
-        # Restore the envelope separately so discarded choices are never restored.
-        # Streamed fields use their own processor for fragments from earlier events.
-        new = walk_sync({**payload, "choices": []}, self._restore_full)
-        outputs = []
+        # Hold raw metadata until an event is emitted. Empty placeholders keep
+        # field order without sending streamed text through the whole-value walker.
+        envelope = {**payload, "choices": []}
+        outputs: list[tuple[Any, dict[str, str]]] = []
         has_output = False
         frames: list[str] = []
         for choice in choices:
             if not isinstance(choice, dict):
-                outputs.append(walk_sync(choice, self._restore_full, "choices"))
+                outputs.append((choice, {}))
                 has_output = True
                 continue
             index = choice.get("index", 0)
@@ -138,23 +138,23 @@ class OpenAIStream(StreamRouter):
                 index = 0
             if index in self._oa_finished:
                 continue  # even a repeated finish must not reopen a closed choice
-            restored = walk_sync(choice, self._restore_full, "choices")
             finishing = bool(choice.get("finish_reason"))
             # A choice can carry logprobs even while all its text is held back.
             metadata = any(
                 value is not None
-                for key, value in restored.items()
+                for key, value in choice.items()
                 if key not in {"index", "delta", "text", "finish_reason"}
             )
             delta = choice.get("delta")
             if "text" in choice and "delta" not in choice and isinstance(choice["text"], str):
-                restored["text"] = self._feed_field(index, "text", choice["text"], new, restored)
+                text = self._feed_field(index, "text", choice["text"], envelope, choice)
                 if finishing:
-                    restored["text"] += self._oa_fields[index, "text"].flush()
-                outputs.append(restored)
-                has_output = has_output or bool(restored["text"]) or finishing or metadata
+                    text += self._oa_fields[index, "text"].flush()
+                outputs.append(({**choice, "text": ""}, {"text": text}))
+                has_output = has_output or bool(text) or finishing or metadata
             elif isinstance(delta, dict):
-                out_delta = restored["delta"]
+                out_delta = dict(delta)
+                text_fields: dict[str, str] = {}
                 calls = delta.get("tool_calls")
                 function = delta.get("function_call")
                 if isinstance(calls, list):
@@ -169,18 +169,19 @@ class OpenAIStream(StreamRouter):
                     value = delta.get(field)
                     if not isinstance(value, str) or not value:
                         continue
-                    text = self._feed_field(index, field, value, new, restored)
+                    text = self._feed_field(index, field, value, envelope, choice)
                     if finishing:
                         text += self._oa_fields[index, field].flush()
                     if text:
-                        out_delta[field] = text
+                        out_delta[field] = ""
+                        text_fields[field] = text
                     else:
                         del out_delta[field]
                 if out_delta or not delta or finishing or metadata:
-                    outputs.append(restored)
+                    outputs.append(({**choice, "delta": out_delta}, text_fields))
                     has_output = True
             else:
-                outputs.append(restored)
+                outputs.append((choice, {}))
                 has_output = True
             if finishing:
                 frames.extend(self._flush_fields(index))
@@ -188,7 +189,14 @@ class OpenAIStream(StreamRouter):
                 self._oa_finished.add(index)
 
         if has_output or payload.get("usage") is not None:
-            new["choices"] = outputs
+            new = walk_sync(envelope, self._restore_full)
+            new["choices"] = []
+            for choice, text_fields in outputs:
+                restored = walk_sync(choice, self._restore_full, "choices")
+                if text_fields:
+                    fields = restored["delta"] if "delta" in restored else restored
+                    fields.update(text_fields)
+                new["choices"].append(restored)
             frames.append(event.to_str() if new == payload else reframe(event, new))
         return frames
 
@@ -233,16 +241,19 @@ class OpenAIStream(StreamRouter):
             args = slot["args"]
             if not args:
                 continue
-            restored = self._restore_arguments(args)
-            if not is_valid_json(restored):
-                continue
-            frames.append(
-                self._openai_tool_frame(choice, index, slot["id"], slot["name"], restored)
-            )
+            # A malformed argument may become valid after restoration. Count
+            # replacements only if the restored arguments are actually emitted.
+            with self._full.defer_restores() as commit:
+                restored = self._restore_arguments(args)
+                if not is_valid_json(restored):
+                    continue
+                frames.append(
+                    self._openai_tool_frame(choice, index, slot["id"], slot["name"], restored)
+                )
+                commit()
         return frames
 
-    @staticmethod
-    def _openai_field_frame(template: dict[str, Any], field: str, text: str) -> str:
+    def _openai_field_frame(self, template: dict[str, Any], field: str, text: str) -> str:
         new = dict(template)
         new.pop("usage", None)
         # Nonempty choice metadata was forwarded with its original event.
@@ -252,11 +263,13 @@ class OpenAIStream(StreamRouter):
             for key, value in template["choices"][0].items()
             if key == "index" or value is None
         }
+        new["choices"] = [choice]
+        new = walk_sync(new, self._restore_full)
+        choice = new["choices"][0]
         if field == "text":  # legacy Completions
             choice["text"] = text
         else:
             choice["delta"] = {field: text}
-        new["choices"] = [choice]
         return SSEEvent(data=dumps(new)).to_str()
 
     @staticmethod

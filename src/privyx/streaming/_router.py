@@ -259,21 +259,24 @@ def select_processor_factory(
     codec: FormatCodec,
     resolve: Callable[[str], str | None],
     mapping: dict[str, str],
+    *,
+    on_restore: Callable[[], None] | None = None,
 ) -> Callable[[], StreamDeanonymizer]:
     """Choose the streaming restorer for ``operator``.
 
     An operator whose :attr:`~privyx.operators.Operator.stream_restore` is
-    ``"literal"`` (faker) substitutes ordinary text, so a stream is reversed by
+    ``"literal"`` (faker, partial, fpe) substitutes ordinary text, so a stream is reversed by
     matching the exact values with a trie seeded from this session's ``mapping``.
     Everything else restores by codec syntax (pseudonym, hash) — the default.
+    ``on_restore`` accounts for committed replacements in either processor.
     """
     if operator.stream_restore == "literal":
-        return lambda: StreamingDeanonymizer(mapping)
+        return lambda: StreamingDeanonymizer(mapping, on_restore=on_restore)
     # A token's id may be written alone.  The session's tokens are indexed once
     # for all of this stream's processors, and again on its next stream: keep
     # the index with the session if a long one ever makes that show.
     ids = codec.ids(mapping)
-    return lambda: TokenStreamProcessor(codec, resolve, ids)
+    return lambda: TokenStreamProcessor(codec, resolve, ids, on_restore=on_restore)
 
 
 def restore_chunks(chunks: list[Any], objects: ObjectStream) -> list[Any]:

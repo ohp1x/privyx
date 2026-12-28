@@ -1027,12 +1027,14 @@ class Pipeline:
             tracing.end(restore_span, error=failure)
 
         async with self._delivering(exchange, response, "stream", ended, meter):
-            # Count restores by wrapping the resolver: a non-None lookup is one
-            # pseudonym reversed.  (Covers the codec path — pseudonym/hash/encrypt;
-            # faker's literal trie restore does not consult ``resolve``.)
-            resolve = restored.counting(resolver_for(self._engine.operator, mapping))
+            # Built-in processors count committed replacements, not speculative
+            # lookups. Preserve counted resolution for dialects using it directly.
+            resolve = resolver_for(self._engine.operator, mapping)
+            counted_resolve = restored.counting(resolve)
             codec = self._engine.codec
-            make = select_processor_factory(self._engine.operator, codec, resolve, mapping)
+            make = select_processor_factory(
+                self._engine.operator, codec, resolve, mapping, on_restore=restored.record
+            )
             router: StreamRouter | LineRouter
             if lines and dialect is not None:
                 objects = _objects(dialect, make)
@@ -1040,11 +1042,11 @@ class Pipeline:
                     raise TypeError(f"dialect {dialect.name!r} streams objects it cannot restore")
                 router = LineRouter(objects)
             elif dialect is not None:
-                router = dialect.stream(codec, resolve, make)
+                router = dialect.stream(codec, counted_resolve, make)
                 if json_text:
                     router.json_text = True
             else:
-                router = StreamRouter(codec, resolve, make)
+                router = StreamRouter(codec, counted_resolve, make)
             # Until its first byte that is not blank, a reply labelled SSE may
             # still be one JSON body, as some gateways answer a request that
             # asks for no stream: that is read whole, and restored as one.
@@ -1229,8 +1231,10 @@ class Pipeline:
         assert dialect is not None and sid is not None and session is not None
         operator, mapping = self._engine.operator, session.mapping
         counted = _Restored()
-        resolve = counted.counting(resolver_for(operator, mapping))
-        make = select_processor_factory(operator, self._engine.codec, resolve, mapping)
+        resolve = resolver_for(operator, mapping)
+        make = select_processor_factory(
+            operator, self._engine.codec, resolve, mapping, on_restore=counted.record
+        )
         objects = _objects(dialect, make)
         if objects is None:
             return None
@@ -1240,10 +1244,14 @@ class Pipeline:
 
 
 class _Restored:
-    """How many pseudonyms a resolver reversed."""
+    """How many substitutes a response restored."""
 
     def __init__(self) -> None:
         self.count = 0
+
+    def record(self) -> None:
+        """Count one committed replacement."""
+        self.count += 1
 
     def counting(self, resolve: Callable[[str], str | None]) -> Callable[[str], str | None]:
         """``resolve``, counting each token it finds a value for."""

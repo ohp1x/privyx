@@ -102,3 +102,74 @@ def test_format_without_leading_literal_does_not_skip_tokens() -> None:
     processor = TokenStreamProcessor(codec, mapping.get, ids)
     out = processor.feed("Please contact EMAIL_42> for help.") + processor.flush()
     assert out == "Please contact alice@corp.com for help."
+
+
+def test_literal_restore_callback_counts_committed_matches_only() -> None:
+    restored = []
+    d = StreamingDeanonymizer(
+        {"cat": "Alice", "caterpillar": "Bob"}, on_restore=lambda: restored.append(1)
+    )
+    assert d.feed("cat") == "" and restored == []
+    assert d.feed("erpillar") == "" and restored == []
+    assert d.feed(" and cat!") == "Bob and Alice!" and restored == [1, 1]
+    assert d.feed(" ca") == " " and restored == [1, 1]
+    assert d.flush() == "ca" and restored == [1, 1]
+    assert d.feed("cat") == "" and restored == [1, 1]
+    assert d.flush() == "Alice" and restored == [1, 1, 1]
+
+
+def test_codec_restore_counts_can_be_deferred_until_emission() -> None:
+    from privyx.streaming.deanonymizer import TokenStreamProcessor
+    from privyx.token.codec import FormatCodec
+
+    codec = FormatCodec.default()
+    known = "<PRIVYX_EMAIL_1>"
+    unknown = "<PRIVYX_EMAIL_999>"
+    mapping = {known: "alice@example.com"}
+    restored = []
+    processor = TokenStreamProcessor(
+        codec, mapping.get, codec.ids(mapping), on_restore=lambda: restored.append(1)
+    )
+    body = f"{known} {unknown}"
+    expected = f"alice@example.com {unknown}"
+    with processor.defer_restores():
+        assert processor.feed(body) + processor.flush() == expected
+        assert restored == []
+    assert restored == []
+    with processor.defer_restores() as commit:
+        assert processor.feed(body) + processor.flush() == expected
+        assert restored == []
+        commit()
+    assert restored == [1]
+
+
+async def test_known_identity_mapping_counts_like_batch_but_unknown_does_not() -> None:
+    from privyx.core import Context, Detection, Session, Span
+    from privyx.operators import PseudonymOperator
+    from privyx.streaming.deanonymizer import TokenStreamProcessor
+    from privyx.token.codec import FormatCodec
+
+    known = "<PRIVYX_EMAIL_1>"
+    unknown = "<PRIVYX_EMAIL_999>"
+    operator = PseudonymOperator()
+    session = Session()
+    context = Context()
+    masked = await operator.pseudonymize(
+        known, Detection([Span(0, len(known), "EMAIL", known)]), session, context
+    )
+    assert masked.text == known and session.mapping == {known: known}
+    body = f"{known} {unknown}"
+    batch = await operator.deanonymize(body, session, context)
+    assert batch.text == body and len(batch.transformations) == 1
+
+    restored = []
+    codec = FormatCodec.default()
+    stream = TokenStreamProcessor(
+        codec,
+        session.mapping.get,
+        codec.ids(session.mapping),
+        on_restore=lambda: restored.append(1),
+    )
+    output = stream.feed(body[:8]) + stream.feed(body[8:]) + stream.flush()
+    assert output == batch.text
+    assert len(restored) == len(batch.transformations)
