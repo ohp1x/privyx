@@ -83,8 +83,9 @@ async def _detect(text: str, policy: bool, transform: bool, explain: bool, as_js
         click.echo(json.dumps({"findings": findings}, indent=2))
         return
     inspection = Privyx().inspection
+    inspected = await inspection._inspect(text, policy=policy, explain=explain)
     if explain:
-        explained = await inspection.explain(text, policy=policy)
+        explained = inspected.explained
         if not explained:
             click.echo("No sensitive entities detected.")
         for item in explained:
@@ -95,7 +96,7 @@ async def _detect(text: str, policy: bool, transform: bool, explain: bool, as_js
             click.echo(f"        {item.outcome}")
         if not transform:
             return
-    spans = await inspection.spans(text, policy=policy)
+    spans = inspected.spans(text)
     if not spans:
         if not explain:
             click.echo("No sensitive entities detected.")
@@ -105,7 +106,7 @@ async def _detect(text: str, policy: bool, transform: bool, explain: bool, as_js
             click.echo(f"  {span.start:>4}:{span.end:<4}  {span.entity:<16}  {span.text!r}")
     if transform:
         click.echo("")
-        click.echo(await inspection.preview(text, policy=policy))
+        click.echo(await inspection._preview(text, inspected))
 
 
 def check_regex(pattern: str | None, entity: str | None) -> None:

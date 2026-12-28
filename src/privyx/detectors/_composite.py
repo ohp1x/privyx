@@ -41,17 +41,22 @@ class CompositeDetector(Detector):
 
     async def detect(self, text: str, context: Context) -> Detection:
         results = await asyncio.gather(*(d.detect(text, context) for d in self._detectors))
-        unique: dict[tuple[int, int, str], Span] = {}
-        for result in results:
-            for span in result.spans:
-                unique.setdefault((span.start, span.end, span.entity_type), span)
-        fallbacks = [
-            pair
-            for result in results
-            if isinstance(result, FallbackDetection)
-            for pair in result.fallbacks
-        ]
-        spans, cacheable = list(unique.values()), all(r.cacheable for r in results)
-        if fallbacks:
-            return FallbackDetection(spans, fallbacks, cacheable=cacheable)
-        return Detection(spans, cacheable=cacheable)
+        return _pool_detections(results)
+
+
+def _pool_detections(results: list[Detection]) -> Detection:
+    """Pool primary spans exactly as a composite detector does, before policy selection."""
+    unique: dict[tuple[int, int, str], Span] = {}
+    for result in results:
+        for span in result.spans:
+            unique.setdefault((span.start, span.end, span.entity_type), span)
+    fallbacks = [
+        pair
+        for result in results
+        if isinstance(result, FallbackDetection)
+        for pair in result.fallbacks
+    ]
+    spans, cacheable = list(unique.values()), all(r.cacheable for r in results)
+    if fallbacks:
+        return FallbackDetection(spans, fallbacks, cacheable=cacheable)
+    return Detection(spans, cacheable=cacheable)
