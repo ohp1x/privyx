@@ -335,7 +335,13 @@ async def _call(name: str, args: dict[str, Any], app: Privyx, root: Path) -> dic
                 raise FileExistsError
             if not output_path.parent.is_dir():
                 raise _ToolError("output directory does not exist")
-        source = await asyncio.to_thread(source_path.read_text, encoding="utf-8")
+        fmt = app.masking.format_of(fmt, path)
+
+        def read() -> str:
+            with source_path.open(encoding="utf-8", newline="" if fmt == "jsonl" else None) as file:
+                return file.read()
+
+        source = await asyncio.to_thread(read)
 
         async def write(text: str) -> None:
             assert output_path is not None
@@ -343,7 +349,7 @@ async def _call(name: str, args: dict[str, Any], app: Privyx, root: Path) -> dic
 
         masked = await app.masking.mask_document(
             source,
-            fmt=app.masking.format_of(fmt, path),
+            fmt=fmt,
             write=write if output_path is not None else None,
         )
         response = {"output_path": output} if output else {"text": masked.text}

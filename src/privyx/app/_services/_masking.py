@@ -9,7 +9,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -114,6 +114,10 @@ class Masking:
 
         The vault session is ``session_id``, or a new one without it.
         """
+        if fmt == "jsonl":
+            # Check every record before creating or updating a session. Parse again
+            # while masking rather than hold all decoded records in memory.
+            _validate_jsonl(source)
         async with self._app.engine() as engine:
             held = (
                 session if session is not None else await engine.get_or_create_session(session_id)
@@ -220,16 +224,30 @@ async def apply(
         return await fn(source)
     if fmt == "jsonl":
         lines = []
-        # LF delimits JSONL records; Unicode line separators may be part of a value.
-        # As before, omit one final line ending and normalize CRLF to LF.
-        for line in source.removesuffix("\n").split("\n"):
-            line = line.removesuffix("\r")
-            if not line.strip(" \t\r"):
-                lines.append(line)
+        for blank, payload in _jsonl_records(source):
+            if blank is not None:
+                lines.append(blank)
                 continue
-            lines.append(dumps(await _apply_json(json.loads(line), paths, fn, under)))
+            lines.append(dumps(await _apply_json(payload, paths, fn, under)))
         return "\n".join(lines)
     return dumps(await _apply_json(json.loads(source), paths, fn, under), indent=2)
+
+
+def _jsonl_records(source: str) -> Iterator[tuple[str | None, Any]]:
+    """Yield a blank line unchanged or a decoded record (including JSON null)."""
+    # LF delimits JSONL records; Unicode line separators may be part of a value.
+    # As before, omit one final line ending and normalize CRLF to LF.
+    for line in source.removesuffix("\n").split("\n"):
+        line = line.removesuffix("\r")
+        if not line.strip(" \t\r"):
+            yield line, None
+        else:
+            yield None, json.loads(line)
+
+
+def _validate_jsonl(source: str) -> None:
+    for _ in _jsonl_records(source):
+        pass
 
 
 async def _apply_json(

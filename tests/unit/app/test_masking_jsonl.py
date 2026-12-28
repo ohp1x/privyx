@@ -182,3 +182,21 @@ def test_cli_escaped_ascii_controls_round_trip(config: Path, tmp_path: Path) -> 
     restored = runner.invoke(cli, ["-c", str(config), "unmask", *flags], input=masked.stdout)
     assert restored.exit_code == 0, restored.stderr
     assert json.loads(restored.stdout) == payload
+
+
+async def test_mask_malformed_later_record_preserves_provided_session(config: Path) -> None:
+    app = Privyx(config)
+    masked = await app.masking.mask(EMAILS[0])
+    before = masked.session.to_dict()
+    source = json.dumps({"email": EMAILS[1]}) + '\n{"broken"'
+    with pytest.raises(json.JSONDecodeError):
+        await app.masking.mask(source, fmt="jsonl", session=masked.session)
+    assert masked.session.to_dict() == before
+
+
+async def test_scalar_jsonl_records_are_not_blank_lines(config: Path) -> None:
+    app = Privyx(config)
+    source = 'null\r\n \t\r\nfalse\r\n0\r\n""\r\n'
+    masked = await app.masking.mask(source, fmt="jsonl")
+    assert masked.text == 'null\n \t\nfalse\n0\n""'
+    assert await app.masking.unmask(masked.text, fmt="jsonl", session=masked.session) == masked.text
