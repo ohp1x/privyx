@@ -228,6 +228,94 @@ def test_interleaved_openai_tools_with_the_same_index_are_separate(
     ]
 
 
+@pytest.mark.parametrize("same_event", [False, True])
+@pytest.mark.parametrize("legacy", [False, True], ids=["tool_calls", "function_call"])
+def test_finished_openai_choices_do_not_restart(legacy: bool, same_event: bool) -> None:
+    late_token = "<PRIVYX_EMAIL_2>"
+    resolved = []
+
+    def resolve(token: str) -> str | None:
+        resolved.append(token)
+        return {TOKEN: ORIG, late_token: "bob@example.com"}.get(token)
+
+    router = _stream(OpenAIStreamAdapter(), FormatCodec.default(), resolve)
+
+    def call(index: int, token: str) -> dict[str, Any]:
+        function = {"name": "send", "arguments": json.dumps({"to": token})}
+        delta = (
+            {"function_call": function}
+            if legacy
+            else {"tool_calls": [{"index": 0, "id": f"call-{index}", "function": function}]}
+        )
+        return {"index": index, "delta": delta}
+
+    terminal = {
+        "index": 0,
+        "delta": {"content": TOKEN[6:]},
+        "finish_reason": "stop",
+    }
+    late = call(0, late_token)
+    late["delta"].update(
+        {
+            "content": f"late {late_token}",
+            "reasoning_content": late_token,
+            "reasoning": late_token,
+            "refusal": late_token,
+        }
+    )
+    late["logprobs"] = {"content": [{"token": late_token}]}
+    mixed = [call(1, TOKEN), late]
+    batches = [
+        [{"index": 0, "delta": {"content": TOKEN[:6]}}],
+        *([[terminal, *mixed]] if same_event else [[terminal], mixed]),
+        [{"index": 1, "delta": {}, "finish_reason": "function_call" if legacy else "tool_calls"}],
+    ]
+    usage = {"completion_tokens": 8}
+    wire = "".join(_openai_frame({"choices": batch}) for batch in batches)
+    wire += _openai_frame(
+        {
+            "choices": [{"index": 0, "delta": {}, "finish_reason": "length"}],
+            "usage": usage,
+        }
+    )
+    out = _run(router, wire + "data: [DONE]\n\n")
+    events = _events(out)
+    choices = [c for event in events for c in event["choices"]]
+    assert choices[0] == {"index": 0, "delta": {"content": ORIG}, "finish_reason": "stop"}
+    assert len(choices) == 3
+    assert choices[1]["index"] == 1
+    delta = choices[1]["delta"]
+    function = delta["function_call"] if legacy else delta["tool_calls"][0]["function"]
+    assert function["name"] == "send" and json.loads(function["arguments"]) == {"to": ORIG}
+    assert choices[2]["index"] == 1
+    assert choices[2]["finish_reason"] == batches[-1][0]["finish_reason"]
+    assert events[-1] == {"choices": [], "usage": usage}
+    assert sum(event.get("usage") is not None for event in events) == 1
+    assert late_token not in resolved
+    assert out.endswith("data: [DONE]\n\n")
+
+
+def test_finished_legacy_choice_ignores_late_text_and_keeps_sibling() -> None:
+    router = _router(OpenAIStreamAdapter(), {TOKEN: ORIG})
+    batches = [
+        [{"index": 0, "text": TOKEN[:6]}],
+        [{"index": 0, "text": TOKEN[6:], "finish_reason": "stop"}],
+        [{"index": 1, "text": "still "}, {"index": 0, "text": "late"}],
+        [{"index": 1, "text": "open", "finish_reason": "stop"}],
+    ]
+    wire = "".join(_openai_frame({"choices": batch}) for batch in batches)
+    out = _run(router, wire + "data: [DONE]\n\n")
+    choices = [c for event in _events(out) for c in event["choices"]]
+    assert [c for c in choices if c["index"] == 0] == [
+        {"index": 0, "text": ORIG, "finish_reason": "stop"}
+    ]
+    assert [c for c in choices if c["index"] == 1] == [
+        {"index": 1, "text": "still "},
+        {"index": 1, "text": "open", "finish_reason": "stop"},
+    ]
+    assert out.endswith("data: [DONE]\n\n")
+
+
 @pytest.mark.parametrize("complete", [True, False], ids=["complete", "held-tail"])
 def test_choice_metadata_is_forwarded_once_even_when_its_text_is_held(complete: bool) -> None:
     router = _router(OpenAIStreamAdapter(), {TOKEN: ORIG})

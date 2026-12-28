@@ -89,6 +89,7 @@ class OpenAIStream(StreamRouter):
         self._oa_fields: dict[tuple[int, str], StreamDeanonymizer] = {}
         self._oa_templates: dict[tuple[int, str], dict[str, Any]] = {}
         self._oa_tools: dict[int, dict[int, dict[str, str]]] = {}
+        self._oa_finished: set[int] = set()
 
     def _event(self, event: SSEEvent) -> list[str]:
         payload = loads(event.data)
@@ -121,20 +122,23 @@ class OpenAIStream(StreamRouter):
             # Usage and other envelopes do not terminate a choice.
             return self._passthrough(event, drain=False)
 
-        # Restore complete metadata once. Streamed fields below instead use their own
-        # processor, which can see fragments from earlier events for this choice.
-        new = walk_sync(payload, self._restore_full)
+        # Restore the envelope separately so discarded choices are never restored.
+        # Streamed fields use their own processor for fragments from earlier events.
+        new = walk_sync({**payload, "choices": []}, self._restore_full)
         outputs = []
         has_output = False
         frames: list[str] = []
-        for choice, restored in zip(choices, new["choices"], strict=True):
+        for choice in choices:
             if not isinstance(choice, dict):
-                outputs.append(restored)
+                outputs.append(walk_sync(choice, self._restore_full, "choices"))
                 has_output = True
                 continue
             index = choice.get("index", 0)
             if not isinstance(index, int):
                 index = 0
+            if index in self._oa_finished:
+                continue  # even a repeated finish must not reopen a closed choice
+            restored = walk_sync(choice, self._restore_full, "choices")
             finishing = bool(choice.get("finish_reason"))
             # A choice can carry logprobs even while all its text is held back.
             metadata = any(
@@ -181,6 +185,7 @@ class OpenAIStream(StreamRouter):
             if finishing:
                 frames.extend(self._flush_fields(index))
                 frames.extend(self._flush_openai_tools(index))
+                self._oa_finished.add(index)
 
         if has_output or payload.get("usage") is not None:
             new["choices"] = outputs
