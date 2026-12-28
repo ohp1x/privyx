@@ -12,9 +12,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Proxy:** set `server.max_body_bytes` to reject oversized HTTP request bodies at the ASGI edge before masking or forwarding
 - **Proxy:** opt in to replacing old duplicate Anthropic tool output and oversized Python tracebacks with markers while preserving tool call IDs and turn order
 
+### Changed
+
+- **CLI/Python API:** with no active detectors, `privyx detect --explain` now exits 1 instead of reporting no findings, and `Inspection.explain` raises `ConfigError`. Enable at least one detector to request an explanation
+
 ### Fixed
 
-- **Masking:** preserve embedded Unicode separators in JSON Lines and reject invalid record boundaries
+- **Masking:** preserve embedded Unicode separators and reject malformed record boundaries in the JSON Lines parser
 - **CLI:** read forward CA status and export without resolving unrelated secrets; keep PEM output free of diagnostics
 - **CLI:** keep the previous `--map` file usable if saving an updated mapping fails; refuse updates to hard-linked maps to prevent their mappings from diverging
 - **Proxy:** restore streamed Chat Completions text and tool calls separately for each choice
