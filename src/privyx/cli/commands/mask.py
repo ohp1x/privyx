@@ -242,9 +242,11 @@ def _validate_map_output(map_path: str | None, output_path: str | None) -> None:
     output = _map_target(output_path)
     if target != output:
         try:
-            if not target.samefile(output):
-                return
+            aliases = target.samefile(output)
         except FileNotFoundError:
+            # A missing file can still name the same destination through an aliased parent.
+            aliases = target.name == output.name and target.parent.samefile(output.parent)
+        if not aliases:
             return
     raise click.ClickException("--map and --output must refer to different files")
 

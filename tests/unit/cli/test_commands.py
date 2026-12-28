@@ -3576,6 +3576,81 @@ def test_mask_map_output_alias_does_not_create_new_map(
 
 
 @pytest.mark.parametrize("command", ["mask", "unmask"])
+@pytest.mark.parametrize("parent_error", [None, errno.EIO, errno.ENOENT])
+def test_missing_map_checks_parent_identity(
+    runner: CliRunner,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    command: str,
+    parent_error: int | None,
+) -> None:
+    left, right = tmp_path / "left", tmp_path / "right"
+    left.mkdir()
+    right.mkdir()
+    left, right = left.resolve(), right.resolve()
+    map_path, output_path = left / "map.json", right / "map.json"
+    samefile = Path.samefile
+
+    def parent_identity(path: Path, other: Path) -> bool:
+        if {path, other} == {left, right}:
+            if parent_error is not None:
+                raise OSError(parent_error, "simulated parent identity error")
+            # Two mount paths can name the same directory without resolving
+            # to the same path. Neither child exists yet.
+            return True
+        return samefile(path, other)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "samefile", parent_identity)
+        failed = runner.invoke(
+            cli, [command, "--map", str(map_path), "-o", str(output_path), EMAIL]
+        )
+    assert failed.exit_code == 1
+    assert failed.stdout == ""
+    expected = (
+        "--map and --output must refer to different files"
+        if parent_error is None
+        else "simulated parent identity error"
+    )
+    assert expected in failed.stderr
+    assert list(left.iterdir()) == list(right.iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    "aliased_parents", [False, True], ids=["distinct-parents", "distinct-names"]
+)
+def test_missing_map_allows_distinct_destination(
+    runner: CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, aliased_parents: bool
+) -> None:
+    left, right = tmp_path / "left", tmp_path / "right"
+    left.mkdir()
+    right.mkdir()
+    left, right = left.resolve(), right.resolve()
+    map_path = left / "map.json"
+    output_path = right / ("output.txt" if aliased_parents else map_path.name)
+    samefile = Path.samefile
+
+    def parent_identity(path: Path, other: Path) -> bool:
+        if {path, other} == {left, right}:
+            return aliased_parents
+        return samefile(path, other)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "samefile", parent_identity)
+        flags = ["--map", str(map_path), "-o", str(output_path)]
+        masked = runner.invoke(cli, ["mask", *flags, EMAIL])
+        assert masked.exit_code == 0, masked.stderr
+        text = output_path.read_text(encoding="utf-8")
+        assert EMAIL not in text
+        before = map_path.read_bytes()
+        output_path.unlink()
+        restored = runner.invoke(cli, ["unmask", *flags, text])
+        assert restored.exit_code == 0, restored.stderr
+    assert output_path.read_text(encoding="utf-8") == EMAIL
+    assert map_path.read_bytes() == before
+
+
+@pytest.mark.parametrize("command", ["mask", "unmask"])
 def test_map_output_alias_is_rejected_before_loading_map(
     runner: CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, command: str
 ) -> None:
