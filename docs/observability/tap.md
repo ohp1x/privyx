@@ -72,6 +72,13 @@ writes a zip archive, owner-only and never over an existing file, with:
 | `transcript.jsonl` | From the tap: each request as sent upstream and each reply as the upstream sent it. The `before` and `restored` sides are left out. |
 | `summary.json` | Time span, event counts, entity types masked, tokens, errors, and the vault's mapping count. |
 
+The archive is staged privately beside the destination and published only
+after writing and closing it successfully. The destination filesystem must
+support hard links; an unsupported filesystem fails rather than publishing
+an incomplete archive. A failed write leaves a new destination available
+for retry. If removing the temporary file itself fails, the error names that
+file and indicates whether the complete archive was already published.
+
 An audit event with malformed counts is kept in `events.jsonl` but does not
 contribute to the counts in `summary.json`.
 

@@ -27,6 +27,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **CLI:** `audit stats` skips malformed transform counts without corrupting valid totals
 - **CLI:** `detect --transform` and `--explain --transform` reuse one detector result, so the preview agrees with the reported decision
 - **Proxy:** count streamed restoration replacements once, including literal operators, and omit discarded restores from totals
+- **CLI:** forensic exports publish a complete archive without overwriting evidence, and failed writes leave the destination available for retry
 
 ## [0.4.12] - 2026-12-23
 

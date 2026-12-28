@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import tempfile
 import time
 import zipfile
 from collections import Counter
@@ -198,15 +199,47 @@ class Sessions:
         def jsonl(rows: list[dict[str, Any]]) -> str:
             return "".join(json.dumps(r, ensure_ascii=False, default=str) + "\n" for r in rows)
 
+        temporary: Path | None = None
+        write_error: str | None = None
+        published = False
         try:
-            # Owner-only, and never over an existing file: it may be evidence.
-            fd = os.open(output, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            # Resolve the parent before mkstemp normalizes the path: a symlink
+            # followed by ".." can lead to a different directory.
+            parent = os.path.realpath(output.parent, strict=True)
+            # Stage owner-only beside the destination. Close both the ZIP and
+            # the file descriptor before publishing a complete archive.
+            fd, name = tempfile.mkstemp(dir=parent, prefix=".privyx-")
+            temporary = Path(name)
+            try:
+                with (
+                    os.fdopen(fd, "wb", closefd=False) as fh,
+                    zipfile.ZipFile(fh, "w", zipfile.ZIP_DEFLATED) as archive,
+                ):
+                    archive.writestr("summary.json", json.dumps(summary, indent=2) + "\n")
+                    archive.writestr("events.jsonl", jsonl(events))
+                    archive.writestr("transcript.jsonl", jsonl(transcript))
+            finally:
+                os.close(fd)
+            # Unlike a replacement, a link cannot overwrite existing evidence,
+            # even if another exporter created the destination while we wrote.
+            os.link(temporary, output)
+            published = True
         except OSError as exc:
-            raise PrivyxError(f"cannot write {output}: {exc.strerror or exc}") from exc
-        with os.fdopen(fd, "wb") as fh, zipfile.ZipFile(fh, "w", zipfile.ZIP_DEFLATED) as archive:
-            archive.writestr("summary.json", json.dumps(summary, indent=2) + "\n")
-            archive.writestr("events.jsonl", jsonl(events))
-            archive.writestr("transcript.jsonl", jsonl(transcript))
+            write_error = f"cannot write {output}: {exc.strerror or exc}"
+            raise PrivyxError(write_error) from exc
+        finally:
+            if temporary is not None:
+                try:
+                    temporary.unlink(missing_ok=True)
+                except OSError as exc:
+                    cleanup_error = (
+                        f"cannot remove temporary archive {temporary}: {exc.strerror or exc}"
+                    )
+                    if published:
+                        cleanup_error = f"archive written to {output}, but {cleanup_error}"
+                    elif write_error is not None:
+                        cleanup_error = f"{write_error}; {cleanup_error}"
+                    raise PrivyxError(cleanup_error) from exc
         return Exported(output, len(events), len(transcript))
 
     async def prune(self, older_than: float, *, dry_run: bool = False) -> Pruned:
