@@ -18,6 +18,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- **CLI:** restart audit watch at the beginning of a replaced tap file, even when the new file has not shrunk
 - **Python API:** support the current Anthropic async SDK in `sdk_client` without a listening socket
 - **CLI:** refuse mask or unmask output paths that refer to the map file, preventing accidental loss of mappings
 - **Masking:** reject lone carriage-return boundaries in CLI and MCP JSON Lines files without leaving sessions or partial output

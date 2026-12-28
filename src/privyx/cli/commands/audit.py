@@ -254,7 +254,7 @@ def watch(session_id: str | None, lines: int, follow: bool) -> None:
         # A file can be shared (a case-insensitive file system): check whose.
         return [r for r in records if session_id is None or r.get("session_id") == session_id]
 
-    offsets: dict[Path, int] = {}
+    offsets: dict[Path, tuple[int, int, int]] = {}
     pending = new_records()
     for record in pending[-lines:] if lines > 0 else []:
         click.echo(_render(record))
@@ -269,20 +269,24 @@ def watch(session_id: str | None, lines: int, follow: bool) -> None:
         pass
 
 
-def _read_new(paths: list[Path], offsets: dict[Path, int]) -> list[dict[str, Any]]:
-    """The records written to ``paths`` since ``offsets``, oldest first."""
+def _read_new(
+    paths: list[Path], offsets: dict[Path, tuple[int, int, int]]
+) -> list[dict[str, Any]]:
+    """The records written to ``paths`` since ``(device, inode, offset)``, oldest first."""
     records = []
     for path in paths:
         try:
             with path.open("rb") as fh:
-                if path.stat().st_size < offsets.get(path, 0):
-                    offsets[path] = 0  # truncated or replaced
-                fh.seek(offsets.get(path, 0))
+                info = os.fstat(fh.fileno())
+                device, inode, offset = offsets.get(path, (info.st_dev, info.st_ino, 0))
+                if (device, inode) != (info.st_dev, info.st_ino) or info.st_size < offset:
+                    offset = 0  # the opened file was replaced or truncated
+                fh.seek(offset)
                 data = fh.read()
         except OSError:
             continue
         whole = data[: data.rfind(b"\n") + 1]  # never a line caught mid-write
-        offsets[path] = offsets.get(path, 0) + len(whole)
+        offsets[path] = (info.st_dev, info.st_ino, offset + len(whole))
         for line in whole.splitlines():
             try:
                 record = json.loads(line)

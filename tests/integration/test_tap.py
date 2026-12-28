@@ -148,6 +148,215 @@ async def test_audit_watch_shows_what_masking_changed(tmp_path: Path) -> None:
     assert one.output == ""
 
 
+def _watch_row(index: int, *, session_id: str = "ses_demo", ts: int | None = None) -> bytes:
+    return (
+        json.dumps(
+            {
+                "session_id": session_id,
+                "request_id": f"req_{index:04d}",
+                "stage": "request",
+                "ts": index if ts is None else ts,
+                "path": "/v1/example",
+                "before": "example",
+                "after": "example",
+            }
+        )
+        + "\n"
+    ).encode("utf-8")
+
+
+def _watch_paths(tmp_path: Path) -> tuple[Path, Path]:
+    tap = tmp_path / "tap"
+    tap.mkdir()
+    config = tmp_path / "watch.yaml"
+    config.write_text(
+        f"proxy:\n  tap: true\n  tap_dir: {tap}\n"
+        "anchor: {secret: ''}\nfeatures: {audit: false, tracing: false}\n",
+        encoding="utf-8",
+    )
+    return config, tap_file(tap, "ses_demo")
+
+
+def _watch_ids(text: str) -> list[str]:
+    return [word for word in text.split() if word.startswith("req_")]
+
+
+@pytest.mark.parametrize("larger", [False, True], ids=["equal-size", "larger"])
+def test_audit_watch_follows_replaced_tap(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, larger: bool
+) -> None:
+    from privyx.cli.commands import audit as commands
+
+    config, path = _watch_paths(tmp_path)
+    path.write_bytes(_watch_row(1))
+    replacement = tmp_path / "replacement"
+    # Deliberately write a larger replacement out of timestamp order.
+    replacement.write_bytes(_watch_row(3) + _watch_row(2) if larger else _watch_row(2))
+    old = path.stat()
+    new = replacement.stat()
+    assert (old.st_dev, old.st_ino) != (new.st_dev, new.st_ino)
+    assert new.st_size > old.st_size if larger else new.st_size == old.st_size
+
+    def replace() -> None:
+        replacement.replace(path)
+
+    def append() -> None:
+        with path.open("ab") as fh:
+            fh.write(_watch_row(4))
+
+    actions = iter([replace, lambda: None, append, lambda: None])
+
+    def poll(_interval: float) -> None:
+        try:
+            action = next(actions)
+        except StopIteration:
+            raise KeyboardInterrupt from None
+        action()
+
+    runner = CliRunner()
+    with monkeypatch.context() as patch:
+        patch.setattr(commands.time, "sleep", poll)
+        result = runner.invoke(cli, ["-c", str(config), "audit", "watch", "ses_demo"])
+    assert result.exit_code == 0, result.output
+    expected = ["req_0002", "req_0003"] if larger else ["req_0002"]
+    assert _watch_ids(result.stdout) == ["req_0001", *expected, "req_0004"]
+    fresh = runner.invoke(cli, ["-c", str(config), "audit", "watch", "ses_demo", "--no-follow"])
+    assert fresh.exit_code == 0, fresh.output
+    assert _watch_ids(fresh.stdout) == [*expected, "req_0004"]
+
+
+def test_audit_watch_append_truncation_partial_and_filter(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from privyx.cli.commands import audit as commands
+
+    config, path = _watch_paths(tmp_path)
+    # Initial limit applies after sorting and filtering records in a shared file.
+    path.write_bytes(_watch_row(2) + _watch_row(1) + _watch_row(9, session_id="ses_DEMO"))
+    initial_inode = (path.stat().st_dev, path.stat().st_ino)
+    partial = _watch_row(4)
+    split = len(partial) // 2
+
+    def append(data: bytes) -> None:
+        with path.open("ab") as fh:
+            fh.write(data)
+
+    def truncate() -> None:
+        path.write_bytes(_watch_row(5))
+        st = path.stat()
+        assert (st.st_dev, st.st_ino) == initial_inode
+
+    actions = iter(
+        [
+            lambda: append(_watch_row(3)),
+            lambda: None,
+            lambda: append(partial[:split]),
+            lambda: None,
+            lambda: append(partial[split:]),
+            truncate,
+            lambda: append(_watch_row(6)),
+            lambda: None,
+        ]
+    )
+
+    def poll(_interval: float) -> None:
+        try:
+            action = next(actions)
+        except StopIteration:
+            raise KeyboardInterrupt from None
+        action()
+
+    with monkeypatch.context() as patch:
+        patch.setattr(commands.time, "sleep", poll)
+        result = CliRunner().invoke(
+            cli, ["-c", str(config), "audit", "watch", "ses_demo", "-n", "1"]
+        )
+    assert result.exit_code == 0, result.output
+    assert _watch_ids(result.stdout) == ["req_0002", "req_0003", "req_0004", "req_0005", "req_0006"]
+
+
+@pytest.mark.skipif(os.name != "posix", reason="replacing an open file requires POSIX semantics")
+def test_audit_watch_inspects_open_file_not_replaced_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from privyx.cli.commands.audit import _read_new
+
+    _, path = _watch_paths(tmp_path)
+    path.write_bytes(_watch_row(1) + _watch_row(2))
+    offsets = {}
+    assert [r["request_id"] for r in _read_new([path], offsets)] == ["req_0001", "req_0002"]
+    with path.open("ab") as fh:
+        fh.write(_watch_row(3))
+    replacement = tmp_path / "replacement"
+    replacement.write_bytes(_watch_row(4))
+    real_open = Path.open
+
+    def open_and_replace(self, *args, **kwargs):
+        fh = real_open(self, *args, **kwargs)
+        if self == path:
+            replacement.replace(path)
+        return fh
+
+    # The old file remains readable through the descriptor even though its path now
+    # points to a shorter replacement. Its prior records must not be replayed.
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "open", open_and_replace)
+        assert [r["request_id"] for r in _read_new([path], offsets)] == ["req_0003"]
+    assert [r["request_id"] for r in _read_new([path], offsets)] == ["req_0004"]
+    assert _read_new([path], offsets) == []
+
+
+def test_audit_watch_waits_for_final_newline_in_replaced_file(tmp_path: Path) -> None:
+    from privyx.cli.commands.audit import _read_new
+
+    _, path = _watch_paths(tmp_path)
+    path.write_bytes(_watch_row(1))
+    offsets = {}
+    assert [r["request_id"] for r in _read_new([path], offsets)] == ["req_0001"]
+    replacement = tmp_path / "replacement"
+    replacement.write_bytes(_watch_row(2) + _watch_row(3).removesuffix(b"\n"))
+    replacement.replace(path)
+    # The second record is valid JSON already, but is still an unfinished line.
+    assert [r["request_id"] for r in _read_new([path], offsets)] == ["req_0002"]
+    assert _read_new([path], offsets) == []
+    with path.open("ab") as fh:
+        fh.write(b"\n")
+    assert [r["request_id"] for r in _read_new([path], offsets)] == ["req_0003"]
+    assert _read_new([path], offsets) == []
+
+
+def test_audit_watch_keeps_offset_when_read_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from contextlib import contextmanager
+    from types import SimpleNamespace
+
+    from privyx.cli.commands.audit import _read_new
+
+    _, path = _watch_paths(tmp_path)
+    path.write_bytes(_watch_row(1) + _watch_row(2))
+    offsets = {}
+    assert [r["request_id"] for r in _read_new([path], offsets)] == ["req_0001", "req_0002"]
+    before = offsets.copy()
+    path.write_bytes(_watch_row(3))  # shrink the existing file
+    real_open = Path.open
+
+    def fail_read():
+        raise OSError("simulated tap read error")
+
+    @contextmanager
+    def failed_open(self, *args, **kwargs):
+        with real_open(self, *args, **kwargs) as fh:
+            yield SimpleNamespace(fileno=fh.fileno, seek=fh.seek, read=fail_read)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "open", failed_open)
+        assert _read_new([path], offsets) == []
+    assert offsets == before
+    assert [r["request_id"] for r in _read_new([path], offsets)] == ["req_0003"]
+    assert _read_new([path], offsets) == []
+
+
 @pytest.mark.parametrize("reverse", [False, True], ids=["invalid-first", "invalid-last"])
 @pytest.mark.parametrize(
     "malformed",
