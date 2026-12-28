@@ -464,6 +464,10 @@ cat events.jsonl | privyx mask --map map.json -f jsonl -i - -o masked.jsonl
 | `--path` | Only mask under this JSON path, e.g. `$.messages`. Repeatable. |
 | `--stream` | Mask standard input a line at a time; see [`privyx mask --stream`](#privyx-mask-stream). |
 
+Use one map path, or symbolic links to it. `mask --map` replaces the map
+atomically and refuses to update a file with multiple hard links (to prevent
+the two mappings diverging). `unmask` can still read such a map.
+
 In JSON, each string of up to 256 characters is also checked together with its
 key, as the proxy does with tool arguments, so the value in
 `{"password": "..."}` is masked as a secret. Numbers are checked alone, so a

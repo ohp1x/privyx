@@ -26,7 +26,7 @@ import click
 
 from privyx.cli._options import drop_stdout, interrupt
 from privyx.core import Session
-from privyx.security.files import replace_file
+from privyx.security.files import replace_file, require_single_link
 
 #: Input formats.  ``auto`` looks at the input file's extension.
 _FORMATS = ("auto", "text", "json", "jsonl")
@@ -93,7 +93,8 @@ def mask(
     given the same --map file or --session id.
 
     An existing --map file is continued, not overwritten: masking a second
-    document against it keeps the tokens the first one was given.
+    document against it keeps the tokens the first one was given. Updates to
+    hard-linked maps are refused; unmask can still read them.
 
     With --stream, each line of stdin is masked and written as soon as it is
     read, so `tail -f app.log | privyx mask --stream | ...` never waits for
@@ -137,7 +138,7 @@ def mask(
         )
         if target is not None:
             data = json.dumps(masked.session.to_dict(), ensure_ascii=False, indent=2) + "\n"
-            replace_file(target, data.encode("utf-8"), 0o600)
+            replace_file(target, data.encode("utf-8"), 0o600, single_link=True)
         click.echo(f"session: {masked.session.session_id}", err=True)
         _write_output(masked.text, output_path)
     except (PrivyxError, *_EXPECTED) as exc:
@@ -243,6 +244,8 @@ def _map_target(name: str) -> Path:
 def _load_map(map_path: str | Path, *, for_update: bool = False) -> Session:
     # Replacing a directory entry alone would bypass a read-only map's permissions.
     with Path(map_path).open("r+" if for_update else "r", encoding="utf-8") as file:
+        if for_update:
+            require_single_link(os.fstat(file.fileno()))
         return Session.from_dict(json.load(file))
 
 

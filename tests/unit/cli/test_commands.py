@@ -3421,6 +3421,80 @@ def test_mask_continues_a_linked_map_privately(runner: CliRunner, tmp_path: Path
     assert restored.stdout.strip() == f"{EMAIL} and bob@example.net"
 
 
+@pytest.mark.usefixtures("counters")
+@pytest.mark.parametrize("via_symlink", [False, True])
+def test_mask_rejects_a_hard_linked_map(
+    runner: CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, via_symlink: bool
+) -> None:
+    from privyx.app._services._masking import Masking
+
+    target = tmp_path / "map.json"
+    alias = tmp_path / "alias.json"
+    first = runner.invoke(cli, ["mask", "--map", str(target), EMAIL])
+    assert first.exit_code == 0
+    before = target.read_bytes()
+    os.link(target, alias)
+    path = alias
+    if via_symlink:
+        path = tmp_path / "symlink.json"
+        path.symlink_to(alias.name)
+    output = tmp_path / "masked.txt"
+
+    async def unexpected(*args: Any, **kwargs: Any) -> None:
+        pytest.fail("a hard-linked map must be rejected before masking")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Masking, "mask", unexpected)
+        for name in (target, path):
+            failed = runner.invoke(
+                cli, ["mask", "--map", str(name), "bob@example.net", "-o", str(output)]
+            )
+            assert failed.exit_code == 1
+            assert "hard-linked" in failed.stderr
+            assert failed.stdout == ""
+            assert not output.exists()
+    assert target.samefile(alias)
+    assert target.stat().st_nlink == 2
+    assert target.read_bytes() == alias.read_bytes() == before
+    if via_symlink:
+        assert path.is_symlink() and path.samefile(alias)
+    for name in (target, path):
+        restored = runner.invoke(cli, ["unmask", "--map", str(name), first.stdout.strip()])
+        assert restored.exit_code == 0
+        assert restored.stdout.strip() == EMAIL
+
+
+def test_mask_rejects_a_hard_link_created_during_save(
+    runner: CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = tmp_path / "map.json"
+    alias = tmp_path / "alias.json"
+    first = runner.invoke(cli, ["mask", "--map", str(target), EMAIL])
+    assert first.exit_code == 0
+    before = target.read_bytes()
+    chmod = os.chmod
+
+    def link_after_write(path: str, mode: int) -> None:
+        chmod(path, mode)
+        if Path(path).parent == tmp_path and Path(path).name.startswith(".privyx-"):
+            os.link(target, alias)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "chmod", link_after_write)
+        failed = runner.invoke(cli, ["mask", "--map", str(target), "bob@example.net"])
+
+    assert failed.exit_code == 1
+    assert "hard-linked" in failed.stderr
+    assert failed.stdout == ""
+    assert target.samefile(alias)
+    assert target.stat().st_nlink == 2
+    assert target.read_bytes() == alias.read_bytes() == before
+    assert set(tmp_path.iterdir()) == {target, alias}
+    restored = runner.invoke(cli, ["unmask", "--map", str(alias), first.stdout.strip()])
+    assert restored.exit_code == 0
+    assert restored.stdout.strip() == EMAIL
+
+
 @pytest.mark.parametrize("via_symlink", [False, True])
 def test_mask_rejects_a_missing_intermediate_directory(
     runner: CliRunner, tmp_path: Path, via_symlink: bool
