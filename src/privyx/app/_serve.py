@@ -88,10 +88,11 @@ def compose(
         if settings.server.max_in_flight is not None:
             stack = observe_scope(stack)
         stack = factory(stack, **options)
-    if settings.server.max_body_bytes is not None:
-        stack = limit_request_body(stack, settings.server.max_body_bytes)
     if settings.server.max_in_flight is not None:
         stack = limit_proxy_requests(stack, router, settings.server.max_in_flight)
+    # Buffer the wire body before admission, which follows middleware's route rewrites.
+    if settings.server.max_body_bytes is not None:
+        stack = limit_request_body(stack, settings.server.max_body_bytes)
     return stack, router
 
 

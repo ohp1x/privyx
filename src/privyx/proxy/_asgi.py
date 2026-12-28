@@ -104,12 +104,12 @@ def create_app(
         for route in served:
             app.post(_route_path(route))(_proxy)
     if not limit_at_edge and settings is not None:
-        if settings.server.max_body_bytes is not None:
-            app.add_middleware(limit_request_body, maximum=settings.server.max_body_bytes)
         if settings.server.max_in_flight is not None:
             app.add_middleware(
                 limit_proxy_requests, router=app, maximum=settings.server.max_in_flight
             )
+        if settings.server.max_body_bytes is not None:
+            app.add_middleware(limit_request_body, maximum=settings.server.max_body_bytes)
     return app
 
 

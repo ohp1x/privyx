@@ -18,7 +18,10 @@ from privyx.proxy._pipeline import Reply
 
 @pytest.mark.parametrize("mode", ["transparent", "gateway"])
 @pytest.mark.parametrize("entry", ["compose", "create_app"])
-async def test_size_is_checked_before_proxy_dispatch(mode: str, entry: str) -> None:
+@pytest.mark.parametrize("concurrent_limit", [False, True])
+async def test_size_is_checked_before_proxy_dispatch(
+    mode: str, entry: str, concurrent_limit: bool
+) -> None:
     bodies = []
     seen = []
 
@@ -34,7 +37,10 @@ async def test_size_is_checked_before_proxy_dispatch(mode: str, entry: str) -> N
 
         return observe
 
-    px = Privyx(proxy={"mode": mode}, server={"max_body_bytes": 4})
+    limits = {"max_body_bytes": 4}
+    if concurrent_limit:
+        limits["max_in_flight"] = 1
+    px = Privyx(proxy={"mode": mode}, server=limits)
     path = "/v1/chat/completions"
     if entry == "compose":
         px.add_middleware(middleware)
