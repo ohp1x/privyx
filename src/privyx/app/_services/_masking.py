@@ -6,10 +6,11 @@ do to a file is exactly what the proxy does to a chat message.
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import json
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -266,6 +267,18 @@ class Explained:
 
 
 @dataclass(frozen=True)
+class _Inspected:
+    """One invocation's selected detection, shared by its spans and preview."""
+
+    detection: Detection
+    context: Context
+    explained: list[Explained] = field(default_factory=list)
+
+    def spans(self, text: str) -> list[Spotted]:
+        return [_spotted(s) for s in self.detection.merged(text).spans]
+
+
+@dataclass(frozen=True)
 class PatternCheck:
     """A regex: whether it can backtrack catastrophically, and how fast it scans."""
 
@@ -312,8 +325,16 @@ class Inspection:
 
     async def spans(self, text: str, *, policy: bool = True) -> list[Spotted]:
         """The spans of ``text`` the configured detectors find, and the policy keeps."""
-        detection, _ = await self._detected(text, policy)
-        return [_spotted(s) for s in detection.merged(text).spans]
+        return (await self._inspect(text, policy=policy)).spans(text)
+
+    async def _inspect(
+        self, text: str, *, policy: bool = True, explain: bool = False
+    ) -> _Inspected:
+        """Select once for every view of a single inspection."""
+        if explain:
+            return await self._explained(text, policy)
+        detection, context = await self._detected(text, policy)
+        return _Inspected(detection, context)
 
     async def _detected(self, text: str, policy: bool) -> tuple[Detection, Context]:
         """What the configured detectors find in ``text`` and the policy keeps, and its context."""
@@ -330,12 +351,16 @@ class Inspection:
 
     async def preview(self, text: str, *, policy: bool = True) -> str:
         """``text`` masked in a session of its own, which no vault keeps."""
+        return await self._preview(text, await self._inspect(text, policy=policy))
+
+    async def _preview(self, text: str, inspected: _Inspected) -> str:
         from privyx.app._build import open_operator
 
-        detection, context = await self._detected(text, policy)
         operator = await open_operator(self._app.settings, self._app)
         try:
-            return (await operator.pseudonymize(text, detection, Session(), context)).text
+            return (
+                await operator.pseudonymize(text, inspected.detection, Session(), inspected.context)
+            ).text
         finally:
             await operator.close()
 
@@ -346,34 +371,50 @@ class Inspection:
         the one that found it; together they find what the configured
         detectors do.
         """
+        return (await self._inspect(text, policy=policy, explain=True)).explained
+
+    async def _explained(self, text: str, policy: bool) -> _Inspected:
         from privyx.app._build import build_detector, build_policy
         from privyx.app._plugins import load_plugins
         from privyx.app._services._diagnostics import is_regex
         from privyx.core import BUILTIN_ENTITIES, FallbackDetection, Span
+        from privyx.detectors._composite import _pool_detections
 
         settings = self._app.settings
         load_plugins(settings, self._app)
         context = Context()
-
-        async def detect(name: str, config: dict[str, Any]) -> Detection:
-            detector = build_detector({name: config}, self._app)
-            return await detector.detect(text, context)
-
         sections = settings.active_detectors
+        if not sections:
+            build_detector(settings.detectors, self._app)  # Report the same configuration error.
+        detectors = [
+            build_detector({name: section}, self._app) for name, section in sections.items()
+        ]
+        if len(detectors) == 1:
+            results = [await detectors[0].detect(text, context)]
+            raw = results[0]
+        else:
+            results = await asyncio.gather(
+                *(detector.detect(text, context) for detector in detectors)
+            )
+            raw = _pool_detections(results)
+
+        async def variant(name: str, config: dict[str, Any]) -> Detection:
+            # Diagnostics must not change the context passed to the policy and operator.
+            detector = build_detector({name: config}, self._app)
+            return await detector.detect(text, Context())
+
         found: list[tuple[Span, str]] = []
-        fallbacks: list[tuple[Span, Span]] = []
         fallback_reasons: list[tuple[Span, str]] = []
-        for name, section in sections.items():
+        for (name, section), detection in zip(sections.items(), results, strict=True):
             label = name if name == section.type else f"{name} ({section.type})"
             config = section.model_dump()
             options = _PatternOptions(config)
             regex = is_regex(self._app, section.type)
-            detection = await detect(name, config)
             plain = decoded = detection
-            if options.decode or options.normalize:
-                plain = await detect(name, {**config, "decode": False, "normalize": False})
-            if options.decode and options.normalize:
-                decoded = await detect(name, {**config, "normalize": False})
+            if regex and (options.decode or options.normalize):
+                plain = await variant(name, {**config, "decode": False, "normalize": False})
+            if regex and options.decode and options.normalize:
+                decoded = await variant(name, {**config, "normalize": False})
             direct = {(s.start, s.end, s.entity_type) for s in plain.spans}
             decoded_spans = decoded.spans
             if isinstance(decoded, FallbackDetection):
@@ -390,7 +431,7 @@ class Inspection:
                 # The terms alone: no pattern of theirs, nor the built-in it replaced.
                 patterns = {k: v for k, v in options.patterns.items() if k not in both}
                 builtin = both & BUILTIN_ENTITIES
-                alone = await detect(
+                alone = await variant(
                     name,
                     {
                         **config,
@@ -403,7 +444,6 @@ class Inspection:
 
             described = [(s, found) for s in detection.spans]
             if isinstance(detection, FallbackDetection):
-                fallbacks.extend(detection.fallbacks)
                 described.extend((s, fallback_reasons) for s, _ in detection.fallbacks)
             for s, descriptions in described:
                 where = (s.start, s.end, s.entity_type)
@@ -414,10 +454,9 @@ class Inspection:
                 descriptions.append((s, reason))
 
         spans = [span for span, _ in found]
-        raw = FallbackDetection(spans, fallbacks) if fallbacks else Detection(spans)
         chosen = build_policy(settings, self._app) if policy else None
         kept = await select(chosen, raw, context) if chosen is not None else raw
-        if chosen is not None and fallbacks:
+        if chosen is not None and fallback_reasons:
             found.extend(
                 (s, reason) for s, reason in fallback_reasons if s in kept.spans and s not in spans
             )
@@ -437,7 +476,7 @@ class Inspection:
                 only = ", ".join(f"{m.text!r} as {m.entity_type}" for m in parts)
                 outcome = f"partly masked: only {only}; the rest is sent as is"
             explained.append(Explained(_spotted(span), reasons, outcome))
-        return explained
+        return _Inspected(kept, context, explained)
 
     def check_pattern(
         self, pattern: str | None = None, *, entity: str | None = None
