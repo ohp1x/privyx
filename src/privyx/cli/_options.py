@@ -71,7 +71,7 @@ def json_option[F: Callable[..., Any]](fn: F) -> F:
 
 @contextmanager
 def report_diagnostics() -> Iterator[None]:
-    """Send plugin output to stderr while preparing a JSON report."""
+    """Send plugin output to stderr while preparing machine-readable output."""
     # A child process inherits fd 1 even when Click replaces sys.stdout.
     sys.stdout.flush()
     with ExitStack() as stack:

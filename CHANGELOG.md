@@ -13,6 +13,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- **CLI:** read forward CA status and export without resolving unrelated secrets; keep PEM output free of diagnostics
 - **CLI:** keep the previous `--map` file usable if saving an updated mapping fails; refuse updates to hard-linked maps to prevent their mappings from diverging
 - **Proxy:** restore streamed Chat Completions text and tool calls separately for each choice
 - **CLI:** `audit stats` skips malformed transform counts without corrupting valid totals
