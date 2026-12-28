@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import runpy
 import socket
 from collections.abc import AsyncIterator
@@ -314,3 +315,89 @@ async def test_parse_reports_invalid_reply_and_unsupported_schema() -> None:
             )
         assert {e["loc"] for e in error.value.errors()} == {("email",), ("id",), ("active",)}
         assert calls == 1
+
+
+@pytest.fixture(scope="module")
+def from_openai():
+    # urllib3 probes loopback IPv6 on import. Load it before the no-network fixture.
+    return pytest.importorskip("instructor").from_openai
+
+
+@pytest.mark.usefixtures("no_network")
+@pytest.mark.parametrize("stream", [False, True], ids=["completed", "streamed"])
+async def test_instructor_validates_restored_tool_arguments(stream: bool, from_openai) -> None:
+    calls = 0
+
+    async def upstream(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        payload = json.loads(request.content)
+        assert example.EMAIL.encode() not in request.content
+        arguments = payload["messages"][-1]["content"]
+        token = json.loads(arguments)["email"]
+        assert re.fullmatch(r"<PRIVYX_EMAIL_[0-9A-F]+>", token)
+        name = payload["tools"][0]["function"]["name"]
+        envelope = {"id": "chatcmpl-test", "model": example.MODEL, "created": 0}
+
+        if not payload.get("stream"):
+            call = {
+                "id": "call_1",
+                "type": "function",
+                "function": {
+                    "name": name,
+                    "arguments": arguments,
+                },
+            }
+            message = {"role": "assistant", "content": None, "tool_calls": [call]}
+            choice = {"index": 0, "message": message, "finish_reason": "tool_calls"}
+            return httpx.Response(
+                200, json={**envelope, "object": "chat.completion", "choices": [choice]}
+            )
+
+        async def events() -> AsyncIterator[bytes]:
+            # Split inside the email placeholder, not between JSON fields.
+            cut = arguments.index(token) + len(token) // 2
+            first = {
+                "index": 0,
+                "id": "call_1",
+                "type": "function",
+                "function": {"name": name, "arguments": arguments[:cut]},
+            }
+            second = {"index": 0, "function": {"arguments": arguments[cut:]}}
+            for delta, finish in [
+                ({"tool_calls": [first]}, None),
+                ({"tool_calls": [second]}, None),
+                ({}, "tool_calls"),
+            ]:
+                chunk = {
+                    **envelope,
+                    "object": "chat.completion.chunk",
+                    "choices": [{"index": 0, "delta": delta, "finish_reason": finish}],
+                }
+                yield f"data: {json.dumps(chunk)}\n\n".encode()
+            yield b"data: [DONE]\n\n"
+
+        return httpx.Response(200, content=events(), headers={"content-type": "text/event-stream"})
+
+    async with example.sdk_client_in_memory(upstream) as sdk:
+        client = from_openai(sdk)
+        options = {
+            "model": example.MODEL,
+            "response_model": example.Contact,
+            "max_retries": 1,
+            "messages": [{"role": "user", "content": json.dumps(example.CONTACT)}],
+        }
+        if stream:
+            contacts = [
+                contact async for contact in client.chat.completions.create_partial(**options)
+            ]
+            assert contacts
+            assert all(contact.email in (None, example.EMAIL) for contact in contacts)
+            contact = contacts[-1]
+        else:
+            contact = await client.chat.completions.create(**options)
+        assert contact.model_dump() == example.CONTACT
+        assert not sdk.is_closed()
+
+    assert sdk.is_closed()
+    assert calls == 1

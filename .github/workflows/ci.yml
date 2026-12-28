@@ -48,7 +48,7 @@ jobs:
         with:
           enable-cache: true
           cache-suffix: check
-      - run: uv sync --all-extras --locked
+      - run: uv sync --all-extras --group sdk-tests --locked
       - run: uv run ruff check src tests
       - run: uv run mypy src
       - run: uv run pytest ${{ github.event_name != 'pull_request' && '--cov=privyx --cov-report=term' || '' }}

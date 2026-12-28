@@ -408,6 +408,48 @@ versions run the example with `--no-server` alone for explicit validation. The p
 covers a completed Chat Completions reply. Its streaming request uses
 `create(stream=True)` separately.
 
+### Validate tool calls with Instructor
+
+If your application uses Instructor, wrap the `AsyncOpenAI` client **after**
+opening it with Privyx. Instructor's default tool-calling mode sends the
+Pydantic schema as a tool definition. Privyx restores the tool's JSON
+arguments before Instructor validates them; no Privyx adapter is needed.
+
+```python
+import instructor
+from openai import AsyncOpenAI
+from pydantic import BaseModel, Field
+
+from privyx import Privyx
+
+
+class Contact(BaseModel):
+    email: str = Field(pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+async def read_contact(app: Privyx, model: str, prompt: str) -> Contact:
+    async with app.sdk_client(
+        AsyncOpenAI, base_url="https://privyx.invalid/v1", api_key="unused"
+    ) as sdk:
+        client = instructor.from_openai(sdk)
+        return await client.chat.completions.create(
+            model=model, response_model=Contact,
+            messages=[{"role": "user", "content": prompt}],
+        )
+```
+
+Use a configured OpenAI-compatible provider that supports tool calls. Install
+Instructor in the application; Privyx does not import or install it. The SDK
+client stays open for the surrounding `async with`. Consume any stream inside
+that context.
+
+The offline test uses Instructor 1.18.0 and OpenAI Python 3.73.0. It covers
+both `create` and `create_partial` when the provider echoes the placeholder
+in the tool arguments. Privyx buffers streamed tool arguments until the call
+is complete, so do not expect field-by-field updates while that call is still
+arriving. Other Instructor modes and provider-side schema validation are not
+covered by this test.
+
 ### With a loopback server
 
 Running the example without `--no-server` starts Uvicorn on an ephemeral loopback port. The outer

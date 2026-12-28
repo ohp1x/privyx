@@ -63,6 +63,7 @@ zstd = ["zstandard>=0.22"]
 [dependency-groups]
 # MkDocs 2.0 drops the plugin and theme system Material is built on.
 docs = ["mkdocs>=1.6,<2", "mkdocs-material>=9.7"]
+sdk-tests = ["instructor>=1.18,<2"]
 
 [project.urls]
 Homepage = "https://github.com/ohp1x/privyx"
