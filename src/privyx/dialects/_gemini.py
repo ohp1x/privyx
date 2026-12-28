@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any
 from privyx.core import walk_sync
 from privyx.dialects._base import PREFIX_KEYS, Dialect
 from privyx.streaming import SSEEvent, StreamDeanonymizer, StreamRouter, dumps, loads, reframe
+from privyx.streaming._accounting import counted_object, remember_frames, render_object
 
 if TYPE_CHECKING:
     from privyx.streaming import ObjectStream
@@ -116,11 +117,21 @@ class GeminiSSE(StreamRouter):
     def _event(self, event: SSEEvent) -> list[str]:
         payload = loads(event.data)
         if payload is None:
-            return self._passthrough(event)
-        return [reframe(event, chunk) for chunk in self._objects.feed(payload)]
+            return remember_frames(self._passthrough(event))
+        return remember_frames(
+            [
+                render_object(chunk, lambda value: reframe(event, value))
+                for chunk in self._objects.feed(payload)
+            ]
+        )
 
     def _flush_held(self) -> list[str]:
-        return [SSEEvent(data=dumps(chunk)).to_str() for chunk in self._objects.flush()]
+        return remember_frames(
+            [
+                render_object(chunk, lambda value: SSEEvent(data=dumps(value)).to_str())
+                for chunk in self._objects.flush()
+            ]
+        )
 
 
 def _add_gemini_directive(request: dict[str, Any], text: str) -> None:
@@ -186,11 +197,11 @@ class GeminiStream:
     def feed(self, payload: Any) -> list[Any]:
         """Restore one chunk; return the chunks to send in its place (zero to two)."""
         if not isinstance(payload, dict):
-            return [self._whole(payload)]
+            return [counted_object(self._whole(payload))]
         candidates = payload.get("candidates")
         if not isinstance(candidates, list):
             # An error or a blocked prompt: what was held back comes first.
-            return self.flush() + [self._whole(payload)]
+            return self.flush() + [counted_object(self._whole(payload))]
         self._template = {k: payload[k] for k in _TEMPLATE_KEYS if k in payload}
         texts = 0
         emitted = False
@@ -237,7 +248,7 @@ class GeminiStream:
             rebuilt.append({k: new_candidate[k] for k in candidate})
         out = self._whole({k: v for k, v in payload.items() if k != "candidates"})
         out["candidates"] = rebuilt
-        return [{k: out[k] for k in payload}]
+        return [counted_object({k: out[k] for k in payload})]
 
     def flush(self) -> list[Any]:
         """The text still held back, as one chunk, or nothing."""
@@ -255,7 +266,7 @@ class GeminiStream:
             ],
             **self._whole(self._template),
         }
-        return [chunk]
+        return [counted_object(chunk)]
 
     def _processor(self, index: Any, kind: str) -> StreamDeanonymizer:
         processor = self._held.get((index, kind))

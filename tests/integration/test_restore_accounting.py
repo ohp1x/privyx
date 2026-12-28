@@ -11,6 +11,7 @@ import pytest
 
 from privyx.core import Exchange
 from privyx.detectors import RegexDetector
+from privyx.dialects import Dialect, OpenAIDialect
 from privyx.engine import PrivacyEngine
 from privyx.features import Metrics
 from privyx.operators import Operator
@@ -18,7 +19,9 @@ from privyx.operators._partial import PartialOperator
 from privyx.operators._pseudonym import PseudonymOperator
 from privyx.policies import DefaultPolicy
 from privyx.proxy import Pipeline
+from privyx.streaming import SSEEvent, StreamDeanonymizer, StreamRouter
 from privyx.testing import audit_to, listening
+from privyx.token.codec import FormatCodec
 from privyx.vaults import MemoryVault
 
 EMAIL = "alice@example.com"
@@ -160,6 +163,252 @@ async def test_restoration_totals(
         assert restored[0]["session_id"] == responses[0]["session_id"]
     assert metrics.stats.restored == repetitions
     assert EMAIL not in audit_buffer.getvalue()
+
+
+@pytest.mark.parametrize(
+    "operator_type", [PseudonymOperator, PartialOperator], ids=["pseudonym", "partial"]
+)
+@pytest.mark.parametrize("grouped", [False, True], ids=["split", "grouped"])
+@pytest.mark.parametrize("consume", [1, 2, None], ids=["abort-before", "abort-after", "complete"])
+async def test_cancelled_stream_counts_only_handed_frames(
+    operator_type: type[Operator], grouped: bool, consume: int | None
+) -> None:
+    audit_buffer = io.StringIO()
+    metrics = Metrics()
+    audit = audit_to(audit_buffer, events=await listening(metrics))
+    engine = PrivacyEngine(
+        detector=RegexDetector(),
+        policy=DefaultPolicy(),
+        operator=operator_type(),
+        vault=MemoryVault(),
+        audit=audit,
+    )
+
+    def upstream(request: httpx.Request) -> httpx.Response:
+        substitute = json.loads(request.content)["messages"][0]["content"]
+        assert EMAIL not in substitute
+        body = _events("openai", ["hello!", f"{substitute} / {substitute}!"])
+        first_size = body.index(b"\n\n") + 2
+        return httpx.Response(
+            200,
+            headers={"content-type": "text/event-stream"},
+            stream=Chunks(body, len(body) if grouped else first_size),
+        )
+
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(upstream), trust_env=False
+    ) as client:
+        pipeline = Pipeline(
+            engine, origin="https://upstream.example.test", client=client, audit=audit
+        )
+        payload = {"messages": [{"role": "user", "content": EMAIL}], "stream": True}
+        reply = await pipeline.handle(
+            Exchange("POST", "/v1/chat/completions", {}, body=json.dumps(payload).encode())
+        )
+        assert reply.status_code == 200 and reply.stream is not None
+        if consume is None:
+            frames = [frame async for frame in reply.stream]
+            assert frames[-1] == "data: [DONE]\n\n"
+        else:
+            frames = [await anext(reply.stream) for _ in range(consume)]
+            await reply.stream.aclose()
+        assert all(type(frame) is str for frame in frames)
+        expected = "hello!" if consume == 1 else f"hello!{EMAIL} / {EMAIL}!"
+        assert _stream_text("openai", frames) == expected
+
+    records = [json.loads(line) for line in audit_buffer.getvalue().splitlines()]
+    response = next(row for row in records if row["event"] == "proxy.response")
+    assert response["frames"] == len(frames)
+    assert response.get("aborted", False) == (consume is not None)
+    count = 0 if consume == 1 else 2
+    assert response["restored"] == count
+    restores = [row for row in records if row["event"] == "session.restore"]
+    assert [row["transformations"] for row in restores] == ([count] if count else [])
+    assert metrics.stats.restored == count
+    assert EMAIL not in audit_buffer.getvalue()
+
+
+async def _consume_accounted_stream(
+    operator_type: type[Operator],
+    upstream: Callable[[httpx.Request], httpx.Response],
+    consume: int | None,
+    *,
+    dialect: Dialect | None = None,
+) -> tuple[list[str], int]:
+    audit_buffer = io.StringIO()
+    metrics = Metrics()
+    audit = audit_to(audit_buffer, events=await listening(metrics))
+    engine = PrivacyEngine(
+        detector=RegexDetector(),
+        policy=DefaultPolicy(),
+        operator=operator_type(),
+        vault=MemoryVault(),
+        audit=audit,
+    )
+    path = "/v1/chat/completions"
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(upstream), trust_env=False
+    ) as client:
+        pipeline = Pipeline(
+            engine,
+            origin="https://upstream.example.test",
+            client=client,
+            audit=audit,
+            dialects={dialect.name: dialect} if dialect else None,
+            routes={path: dialect.name} if dialect else None,
+        )
+        payload = {"messages": [{"role": "user", "content": EMAIL}], "stream": True}
+        reply = await pipeline.handle(Exchange("POST", path, {}, body=json.dumps(payload).encode()))
+        assert reply.status_code == 200 and reply.stream is not None
+        if consume is None:
+            frames = [frame async for frame in reply.stream]
+        else:
+            frames = [await anext(reply.stream) for _ in range(consume)]
+            await reply.stream.aclose()
+        assert all(type(frame) is str for frame in frames)
+
+    records = [json.loads(line) for line in audit_buffer.getvalue().splitlines()]
+    response = next(row for row in records if row["event"] == "proxy.response")
+    assert response["frames"] == len(frames)
+    assert response.get("aborted", False) == (consume is not None)
+    count = response["restored"]
+    restores = [row for row in records if row["event"] == "session.restore"]
+    assert [row["transformations"] for row in restores] == ([count] if count else [])
+    assert metrics.stats.restored == count
+    assert EMAIL not in audit_buffer.getvalue()
+    return frames, count
+
+
+@pytest.mark.parametrize(
+    "operator_type", [PseudonymOperator, PartialOperator], ids=["pseudonym", "partial"]
+)
+@pytest.mark.parametrize("consume", [1, 2, None])
+async def test_openai_terminal_event_counts_its_tool_and_text_frames_separately(
+    operator_type: type[Operator], consume: int | None
+) -> None:
+    def upstream(request: httpx.Request) -> httpx.Response:
+        substitute = json.loads(request.content)["messages"][0]["content"]
+        assert EMAIL not in substitute
+        call = {
+            "index": 0,
+            "function": {"name": "send", "arguments": json.dumps({"to": substitute})},
+        }
+        body = _openai_frames(
+            [
+                {"choices": [{"index": 0, "delta": {"tool_calls": [call]}}]},
+                {
+                    "choices": [
+                        {
+                            "index": 0,
+                            "delta": {"content": f"{substitute} / {substitute}!"},
+                            "finish_reason": "tool_calls",
+                        }
+                    ]
+                },
+            ]
+        )
+        return httpx.Response(
+            200, headers={"content-type": "text/event-stream"}, stream=Chunks(body, len(body))
+        )
+
+    frames, count = await _consume_accounted_stream(operator_type, upstream, consume)
+    first = json.loads(frames[0].removeprefix("data: "))["choices"][0]["delta"]["tool_calls"][0]
+    assert json.loads(first["function"]["arguments"]) == {"to": EMAIL}
+    assert count == (1 if consume == 1 else 3)
+    assert _stream_text("openai", frames) == ("" if consume == 1 else f"{EMAIL} / {EMAIL}!")
+    if consume is None:
+        assert frames[-1] == "data: [DONE]\n\n"
+
+
+class _LegacyRouter(StreamRouter):
+    def _event(self, event: SSEEvent) -> list[str]:
+        token = json.loads(event.data)["token"]
+        a, b = self._resolve(token), self._resolve(token)
+        return ["data: hello!\n\n", f"data: {a} / {b}!\n\n"]
+
+
+class _LegacyDialect(OpenAIDialect):
+    name = "example-legacy"
+
+    def stream(
+        self,
+        codec: FormatCodec,
+        resolve: Callable[[str], str | None],
+        make_processor: Callable[[], StreamDeanonymizer],
+    ) -> StreamRouter:
+        return _LegacyRouter(codec, resolve, make_processor)
+
+
+@pytest.mark.parametrize("consume", [1, 2, None])
+async def test_custom_dialect_with_plain_frames_keeps_counted_resolver(
+    consume: int | None,
+) -> None:
+    def upstream(request: httpx.Request) -> httpx.Response:
+        token = json.loads(request.content)["messages"][0]["content"]
+        body = _openai_frames([{"token": token}])
+        return httpx.Response(
+            200, headers={"content-type": "text/event-stream"}, stream=Chunks(body, len(body))
+        )
+
+    frames, count = await _consume_accounted_stream(
+        PseudonymOperator, upstream, consume, dialect=_LegacyDialect()
+    )
+    assert frames[0] == "data: hello!\n\n"
+    assert count == (0 if consume == 1 else 2)
+    if consume != 1:
+        assert frames[1] == f"data: {EMAIL} / {EMAIL}!\n\n"
+
+
+@pytest.mark.parametrize("method", ["feed", "event"])
+@pytest.mark.parametrize("filtered", [False, True], ids=["rewrite", "filter"])
+@pytest.mark.parametrize("consume", [1, None], ids=["abort", "complete"])
+async def test_custom_wrapper_rebuilding_or_filtering_frames(
+    method: str, filtered: bool, consume: int | None
+) -> None:
+    def rewrite(frames: list[str]) -> list[str]:
+        return [
+            frame.replace("hello!", "HELLO!")
+            for frame in frames
+            if not filtered or EMAIL not in frame
+        ]
+
+    class WrappedRouter(StreamRouter):
+        def feed(self, chunk: bytes | str) -> list[str]:
+            frames = super().feed(chunk)
+            return rewrite(frames) if method == "feed" else frames
+
+        def _event(self, event: SSEEvent) -> list[str]:
+            frames = super()._event(event)
+            return rewrite(frames) if method == "event" else frames
+
+    class WrappedDialect(OpenAIDialect):
+        name = "example-wrapped"
+
+        def stream(
+            self,
+            codec: FormatCodec,
+            resolve: Callable[[str], str | None],
+            make_processor: Callable[[], StreamDeanonymizer],
+        ) -> StreamRouter:
+            return WrappedRouter(codec, resolve, make_processor)
+
+    def upstream(request: httpx.Request) -> httpx.Response:
+        token = json.loads(request.content)["messages"][0]["content"]
+        body = f"data: hello!\n\ndata: {token} / {token}!\n\ndata: [DONE]\n\n".encode()
+        return httpx.Response(
+            200, headers={"content-type": "text/event-stream"}, stream=Chunks(body, len(body))
+        )
+
+    frames, count = await _consume_accounted_stream(
+        PseudonymOperator, upstream, consume, dialect=WrappedDialect()
+    )
+    assert frames[0] == "data: HELLO!\n\n"
+    assert count == (2 if consume is None and not filtered else 0)
+    if consume is None:
+        assert frames[-1] == "data: [DONE]\n\n"
+        assert len(frames) == (2 if filtered else 3)
+        if not filtered:
+            assert frames[1] == f"data: {EMAIL} / {EMAIL}!\n\n"
 
 
 @pytest.mark.parametrize("framing", ["array", "sse"])

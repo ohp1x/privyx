@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any
 from privyx.core import JsonStrings, drive_sync
 from privyx.dialects._base import CONTENT_KEYS, PREFIX_KEYS, Dialect
 from privyx.streaming import SSEEvent, StreamDeanonymizer, StreamRouter, loads
+from privyx.streaming._accounting import counted_frame, remember_frames, uncounted_frame
 
 if TYPE_CHECKING:
     from privyx.token import FormatCodec
@@ -179,8 +180,8 @@ class AnthropicStream(StreamRouter):
     def _event(self, event: SSEEvent) -> list[str]:
         payload = loads(event.data)
         if payload is None:
-            return self._passthrough(event)
-        return self._json(event, payload)
+            return remember_frames(self._passthrough(event))
+        return remember_frames(self._json(event, payload))
 
     def _wrap_text(self, text: str, template: SSEEvent) -> str:
         """``text`` as the ``text_delta`` of ``template``."""
@@ -204,14 +205,16 @@ class AnthropicStream(StreamRouter):
     def _flush_held(self) -> list[str]:
         reasoning = self._flush_reasoning_tail()
         frames = [reasoning] if reasoning else []
-        return frames + self._flush_json_blocks() + self._flush_anthropic_tools()
+        return remember_frames(frames + self._flush_json_blocks() + self._flush_anthropic_tools())
 
     def _flush_reasoning_tail(self) -> str | None:
         """An Anthropic thinking block the upstream never closed."""
         tail = self._think.flush()
         if not tail or self._think_index is None:
             return None
-        return self._anthropic_delta_frame(self._think_index, "thinking_delta", "thinking", tail)
+        return counted_frame(
+            self._anthropic_delta_frame(self._think_index, "thinking_delta", "thinking", tail)
+        )
 
     def _json(self, event: SSEEvent, payload: dict[str, Any]) -> list[str]:
         ptype = payload.get("type")
@@ -237,7 +240,11 @@ class AnthropicStream(StreamRouter):
                     frames = self._passthrough(event, drain=False)
                     out = self._feed_json(index, text)
                     if out:
-                        frames.append(self._anthropic_delta_frame(index, "text_delta", "text", out))
+                        frames.append(
+                            counted_frame(
+                                self._anthropic_delta_frame(index, "text_delta", "text", out)
+                            )
+                        )
                     return frames
             return self._passthrough(event, drain=False)
 
@@ -246,7 +253,7 @@ class AnthropicStream(StreamRouter):
 
         if ptype == "content_block_stop":
             index = _index_of(payload)
-            return self._flush_anthropic_block(index) + [event.to_str()]
+            return self._flush_anthropic_block(index) + [uncounted_frame(event.to_str())]
 
         if ptype in ("message_delta", "error") and self._json_blocks:
             return self._flush_json_blocks() + self._passthrough(event, drain=False)
@@ -266,10 +273,10 @@ class AnthropicStream(StreamRouter):
                 return self._passthrough(event, drain=False)
             if self.json_text:
                 out = self._feed_json(_index_of(payload), text)
-                return [self._wrap_text(out, event)] if out else []
+                return [counted_frame(self._wrap_text(out, event))] if out else []
             self._text_template = event
             out = self._text.feed(text)
-            return [self._wrap_text(out, event)] if out else []
+            return [counted_frame(self._wrap_text(out, event))] if out else []
 
         if dtype == "thinking_delta":
             text = delta.get("thinking")
@@ -281,7 +288,9 @@ class AnthropicStream(StreamRouter):
             out = self._think.feed(text)
             if not out:
                 return []
-            return [self._anthropic_delta_frame(index, "thinking_delta", "thinking", out)]
+            return [
+                counted_frame(self._anthropic_delta_frame(index, "thinking_delta", "thinking", out))
+            ]
 
         if dtype == "input_json_delta":
             index = _index_of(payload)
@@ -306,7 +315,9 @@ class AnthropicStream(StreamRouter):
                 return []
             restored = self._restore_arguments(buffered)
             return [
-                self._anthropic_delta_frame(index, "input_json_delta", "partial_json", restored)
+                counted_frame(
+                    self._anthropic_delta_frame(index, "input_json_delta", "partial_json", restored)
+                )
             ]
 
         if block_type == "thinking":
@@ -314,7 +325,11 @@ class AnthropicStream(StreamRouter):
             self._think_index = None
             if not tail:
                 return []
-            return [self._anthropic_delta_frame(index, "thinking_delta", "thinking", tail)]
+            return [
+                counted_frame(
+                    self._anthropic_delta_frame(index, "thinking_delta", "thinking", tail)
+                )
+            ]
 
         if index in self._json_blocks:
             return self._flush_json_block(index)
@@ -323,7 +338,7 @@ class AnthropicStream(StreamRouter):
         tail = self._text.flush()
         if not tail or self._text_template is None:
             return []
-        return [self._wrap_text(tail, self._text_template)]
+        return [counted_frame(self._wrap_text(tail, self._text_template))]
 
     def _feed_json(self, index: int, text: str) -> str:
         strings = self._json_blocks.get(index)
@@ -337,7 +352,11 @@ class AnthropicStream(StreamRouter):
 
     def _flush_json_block(self, index: int) -> list[str]:
         tail = drive_sync(self._json_blocks.pop(index).flush(), self._restore_full)
-        return [self._anthropic_delta_frame(index, "text_delta", "text", tail)] if tail else []
+        return (
+            [counted_frame(self._anthropic_delta_frame(index, "text_delta", "text", tail))]
+            if tail
+            else []
+        )
 
     def _flush_json_blocks(self) -> list[str]:
         return [
@@ -351,7 +370,11 @@ class AnthropicStream(StreamRouter):
             if buffered:
                 restored = self._restore_arguments(buffered)
                 frames.append(
-                    self._anthropic_delta_frame(index, "input_json_delta", "partial_json", restored)
+                    counted_frame(
+                        self._anthropic_delta_frame(
+                            index, "input_json_delta", "partial_json", restored
+                        )
+                    )
                 )
         self._an_tools = {}
         return frames

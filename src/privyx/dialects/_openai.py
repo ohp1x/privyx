@@ -17,6 +17,12 @@ from privyx.streaming import (
     loads,
     reframe,
 )
+from privyx.streaming._accounting import (
+    account_unframed,
+    counted_frame,
+    remember_frames,
+    separate_frames,
+)
 
 if TYPE_CHECKING:
     from privyx.token import FormatCodec
@@ -94,12 +100,12 @@ class OpenAIStream(StreamRouter):
     def _event(self, event: SSEEvent) -> list[str]:
         payload = loads(event.data)
         if payload is None:
-            return self._passthrough(event)
-        return self._json(event, payload)
+            return remember_frames(self._passthrough(event))
+        return remember_frames(self._json(event, payload))
 
     def _flush_text_tail(self) -> list[str]:
         frames = super()._flush_text_tail()
-        return frames + self._flush_fields()
+        return remember_frames(frames + self._flush_fields())
 
     def _flush_fields(self, choice_index: int | None = None) -> list[str]:
         frames = []
@@ -108,13 +114,13 @@ class OpenAIStream(StreamRouter):
                 tail = self._oa_fields.pop(key).flush()
                 template = self._oa_templates.pop(key)
                 if tail:
-                    frames.append(self._openai_field_frame(template, key[1], tail))
+                    frames.append(counted_frame(self._openai_field_frame(template, key[1], tail)))
         return frames
 
     def _flush_held(self) -> list[str]:
-        return [
-            frame for index in list(self._oa_tools) for frame in self._flush_openai_tools(index)
-        ]
+        return remember_frames(
+            [frame for index in list(self._oa_tools) for frame in self._flush_openai_tools(index)]
+        )
 
     def _json(self, event: SSEEvent, payload: dict[str, Any]) -> list[str]:
         choices = payload.get("choices")
@@ -184,8 +190,11 @@ class OpenAIStream(StreamRouter):
                 outputs.append((choice, {}))
                 has_output = True
             if finishing:
-                frames.extend(self._flush_fields(index))
-                frames.extend(self._flush_openai_tools(index))
+                # These supplementary frames go out before the main event,
+                # whose streamed text may have been restored already.
+                with separate_frames():
+                    frames.extend(account_unframed(self._flush_fields(index)))
+                    frames.extend(account_unframed(self._flush_openai_tools(index)))
                 self._oa_finished.add(index)
 
         if has_output or payload.get("usage") is not None:
@@ -197,7 +206,7 @@ class OpenAIStream(StreamRouter):
                     fields = restored["delta"] if "delta" in restored else restored
                     fields.update(text_fields)
                 new["choices"].append(restored)
-            frames.append(event.to_str() if new == payload else reframe(event, new))
+            frames.append(counted_frame(event.to_str() if new == payload else reframe(event, new)))
         return frames
 
     def _feed_field(
@@ -247,10 +256,9 @@ class OpenAIStream(StreamRouter):
                 restored = self._restore_arguments(args)
                 if not is_valid_json(restored):
                     continue
-                frames.append(
-                    self._openai_tool_frame(choice, index, slot["id"], slot["name"], restored)
-                )
+                frame = self._openai_tool_frame(choice, index, slot["id"], slot["name"], restored)
                 commit()
+                frames.append(counted_frame(frame))
         return frames
 
     def _openai_field_frame(self, template: dict[str, Any], field: str, text: str) -> str:

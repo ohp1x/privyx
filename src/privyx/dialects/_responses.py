@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any
 
 from privyx.dialects._base import CONTENT_KEYS, PREFIX_KEYS, Dialect
 from privyx.streaming import SSEEvent, StreamDeanonymizer, StreamRouter, loads, reframe
+from privyx.streaming._accounting import counted_frame, remember_frames, uncounted_frame
 
 if TYPE_CHECKING:
     from privyx.token import FormatCodec
@@ -94,11 +95,11 @@ class ResponsesStream(StreamRouter):
     def _event(self, event: SSEEvent) -> list[str]:
         payload = loads(event.data)
         if payload is None:
-            return self._passthrough(event)
-        return self._json(event, payload)
+            return remember_frames(self._passthrough(event))
+        return remember_frames(self._json(event, payload))
 
     def _flush_held(self) -> list[str]:
-        return self._flush_responses()
+        return remember_frames(self._flush_responses())
 
     def _json(self, event: SSEEvent, payload: dict[str, Any]) -> list[str]:
         """Typed ``response.*`` events: deltas per stream, the rest restored whole.
@@ -109,7 +110,7 @@ class ResponsesStream(StreamRouter):
         """
         ptype = str(payload.get("type", ""))
         if ptype == "response.audio.delta":
-            return [event.to_str()]  # base64 audio: no text to restore
+            return [uncounted_frame(event.to_str())]  # base64 audio: no text to restore
         kind, _, suffix = ptype.rpartition(".")
         key = (kind, *(payload.get(name) for name in _RS_INDEXES))
         delta = payload.get("delta")
@@ -124,16 +125,16 @@ class ResponsesStream(StreamRouter):
                 slot.buffer += delta
                 return []  # buffer; flushed at .done
             out = slot.processor.feed(delta)
-            return [self._responses_delta_frame(slot, out)] if out else []
+            return [counted_frame(self._responses_delta_frame(slot, out))] if out else []
 
         if suffix == "done":
-            return self._flush_responses(key) + [self._restore_event(event).to_str()]
+            return self._flush_responses(key) + [counted_frame(self._restore_event(event).to_str())]
         if ptype in _RS_TERMINAL:
-            return self._flush_responses() + [self._restore_event(event).to_str()]
+            return self._flush_responses() + [counted_frame(self._restore_event(event).to_str())]
         # Object deltas (shell_call_output_content's stdout/stderr) are restored
         # per event, so a token split across two of them reaches the client as
         # fragments (its .done is whole); give them processors if that is seen.
-        return [self._restore_event(event).to_str()]
+        return [counted_frame(self._restore_event(event).to_str())]
 
     def _flush_responses(self, key: tuple[Any, ...] | None = None) -> list[str]:
         """Emit the held-back tail of one delta stream (``key``), or of all."""
@@ -148,7 +149,7 @@ class ResponsesStream(StreamRouter):
             else:
                 text = slot.processor.flush()
             if text:
-                frames.append(self._responses_delta_frame(slot, text))
+                frames.append(counted_frame(self._responses_delta_frame(slot, text)))
         return frames
 
     @staticmethod

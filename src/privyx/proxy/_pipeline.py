@@ -40,6 +40,7 @@ import zlib
 from collections.abc import AsyncIterator, Callable, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
+from functools import partial
 from inspect import signature
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
@@ -95,6 +96,7 @@ from privyx.streaming import (
     restore_chunks,
     select_processor_factory,
 )
+from privyx.streaming._accounting import FrameAccounting, frame_restorations
 
 if TYPE_CHECKING:
     from privyx.dialects import Dialect
@@ -990,6 +992,7 @@ class Pipeline:
         status = response.status_code
         frames = 0
         restored = _Restored()
+        accounting = FrameAccounting()
         meter = UsageMeter()
         # What the tap keeps, when it is on: the upstream's bytes and ours.
         tapped: tuple[list[bytes], list[str]] | None = ([], []) if self._tap and dialect else None
@@ -1030,10 +1033,10 @@ class Pipeline:
             # Built-in processors count committed replacements, not speculative
             # lookups. Preserve counted resolution for dialects using it directly.
             resolve = resolver_for(self._engine.operator, mapping)
-            counted_resolve = restored.counting(resolve)
+            counted_resolve = accounting.counting(resolve)
             codec = self._engine.codec
             make = select_processor_factory(
-                self._engine.operator, codec, resolve, mapping, on_restore=restored.record
+                self._engine.operator, codec, resolve, mapping, on_restore=accounting.record
             )
             router: StreamRouter | LineRouter
             if lines and dialect is not None:
@@ -1072,25 +1075,33 @@ class Pipeline:
                         if not self._forward and raw.lstrip()[:1] in (b"{", b"["):
                             body = [raw]
                             continue
-                    for out in router.feed(raw):
+                    for out in accounting.build(partial(router.feed, raw)):
+                        text = str(out)
                         frames += 1
                         if tapped is not None:
-                            tapped[1].append(out)
-                        yield out
+                            tapped[1].append(text)
+                        restored.count += frame_restorations(out)
+                        yield text
             except httpx.RequestError as exc:
                 if self._forward or not json_text or body is not None:
                     raise
                 read_failure = exc
 
             if body is None:
-                tail = router.flush()
+                tail = accounting.build(router.flush)
             else:
-                tail = [_restore_document(b"".join(body), dialect, make, meter, json_text)]
+                tail = [
+                    accounting.frame(
+                        _restore_document(b"".join(body), dialect, make, meter, json_text)
+                    )
+                ]
             for out in tail:
+                text = str(out)
                 frames += 1
                 if tapped is not None:
-                    tapped[1].append(out)
-                yield out
+                    tapped[1].append(text)
+                restored.count += frame_restorations(out)
+                yield text
             if read_failure is not None:
                 raise read_failure
 
@@ -1252,16 +1263,6 @@ class _Restored:
     def record(self) -> None:
         """Count one committed replacement."""
         self.count += 1
-
-    def counting(self, resolve: Callable[[str], str | None]) -> Callable[[str], str | None]:
-        """``resolve``, counting each token it finds a value for."""
-
-        def counted(token: str) -> str | None:
-            original = resolve(token)
-            self.count += original is not None
-            return original
-
-        return counted
 
 
 def _objects(dialect: Dialect, make: Any) -> Any:
