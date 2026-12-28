@@ -345,6 +345,86 @@ async def test_sanitize_jsonl_rejects_invalid_boundaries(tmp_path, separator):
     assert await Privyx(str(config)).sessions.list() == []
 
 
+@pytest.mark.parametrize(
+    ("name", "fmt"),
+    [("bad.jsonl", "auto"), ("bad.ndjson", "auto"), ("bad.json", "jsonl")],
+)
+@pytest.mark.parametrize("output", [None, "out.jsonl", "existing.jsonl"])
+@pytest.mark.parametrize(
+    "raw", [b"{}\r{}", b'{"email":"bob@example.com"}\n{}\r{}'], ids=["first", "later"]
+)
+async def test_sanitize_jsonl_file_rejects_lone_cr(tmp_path, name, fmt, output, raw):
+    source = tmp_path / name
+    source.write_bytes(raw)
+    existing = tmp_path / "existing.jsonl"
+    if output == existing.name:
+        existing.write_bytes(b"unchanged")
+    config = _sqlite(tmp_path)
+    app = Privyx(config)
+    await app.masking.mask("alice@example.com", session_id="keep")
+    before = [s.to_dict() for s in await app.sessions.list()]
+    args = {"path": name, "format": fmt}
+    if output is not None:
+        args["output_path"] = output
+    message, error = await _run("privyx_sanitize_file", args, config, tmp_path)
+    assert error
+    if output == existing.name:
+        assert message == "output file already exists"
+        assert existing.read_bytes() == b"unchanged"
+    else:
+        assert message == "file is not valid JSON"
+        assert not existing.exists()
+    assert not (tmp_path / "out.jsonl").exists()
+    assert [s.to_dict() for s in await app.sessions.list()] == before
+
+
+@pytest.mark.parametrize(
+    ("name", "fmt"),
+    [("input.jsonl", "auto"), ("input.ndjson", "auto"), ("input.txt", "jsonl")],
+)
+@pytest.mark.parametrize("newline", ["\n", "\r\n"], ids=["lf", "crlf"])
+@pytest.mark.parametrize("output", [None, "out.jsonl"])
+async def test_sanitize_jsonl_raw_file_round_trip(tmp_path, name, fmt, newline, output):
+    payloads = [
+        {"email": "alice@example.com", "note": "a\u0085b\u2028c\u2029d\r\n\t\v\f"},
+        {"email": "bob@example.com", "note": "e\u2029f"},
+    ]
+    (tmp_path / name).write_bytes(
+        (
+            newline.join(
+                [json.dumps(payloads[0], ensure_ascii=False), " \t", json.dumps(payloads[1])]
+            )
+            + newline
+        ).encode("utf-8")
+    )
+    args = {"path": name, "format": fmt}
+    if output is not None:
+        args["output_path"] = output
+    config = _sqlite(tmp_path)
+    result, error = await _run("privyx_sanitize_file", args, config, tmp_path)
+    assert not error
+    text = (tmp_path / output).read_text(encoding="utf-8") if output else result["text"]
+    assert all(payload["email"] not in text for payload in payloads)
+    restored = await Privyx(config).masking.unmask(
+        text, fmt="jsonl", session_id=result["session_id"]
+    )
+    assert [json.loads(line) for line in restored.split("\n") if line.strip()] == payloads
+
+
+@pytest.mark.parametrize("fmt", ["text", "json"])
+async def test_sanitize_explicit_non_jsonl_keeps_universal_newlines(tmp_path, fmt):
+    (tmp_path / "data.ndjson").write_bytes(
+        b"first\rsecond\r\nthird" if fmt == "text" else b'{\r"n": 1\r}'
+    )
+    args = {"path": "data.ndjson", "format": fmt}
+    result, error = await _run("privyx_sanitize_file", args, _sqlite(tmp_path), tmp_path)
+    assert not error
+    if fmt == "text":
+        assert result["text"] == "first\nsecond\nthird"
+    else:
+        assert json.loads(result["text"]) == {"n": 1}
+
+
 @pytest.mark.asyncio
 async def test_tool_errors_say_what_is_wrong(tmp_path):
     (tmp_path / "bad.json").write_text('{"email": "ana@example.com"')

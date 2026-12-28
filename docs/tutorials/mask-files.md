@@ -140,7 +140,8 @@ privyx mask --map request-map.json -i request.json --path '$.messages'
 ```
 
 A `.jsonl` or `.ndjson` file is handled line by line, one JSON document per
-line, which suits datasets and event logs:
+line, which suits datasets and event logs. Records in files are separated by
+LF or CRLF; a lone carriage return is not a record boundary:
 
 ```console
 $ cat tickets.jsonl | privyx mask --map tickets-map.json -f jsonl -i - -o tickets.masked.jsonl

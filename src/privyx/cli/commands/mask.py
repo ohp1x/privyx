@@ -109,7 +109,9 @@ def mask(
         _run_stream(session_id, restore=False)
         return
     try:
-        source = _read_input(text, use_stdin, input_path)
+        app = Privyx()
+        fmt = app.masking.format_of(fmt, input_path)
+        source = _read_input(text, use_stdin, input_path, fmt)
         if source is None:
             click.echo("Usage: privyx mask [--stdin | -i FILE] <text>")
             sys.exit(1)
@@ -119,7 +121,6 @@ def mask(
         if target is not None:
             with suppress(FileNotFoundError):
                 loaded = _load_map(target, for_update=True)
-        app = Privyx()
         if not map_path and not app.sessions.persistent:
             click.echo(
                 "Warning: the vault keeps its sessions in this process's memory, so the mapping "
@@ -130,7 +131,7 @@ def mask(
         masked = asyncio.run(
             app.masking.mask(
                 source,
-                fmt=app.masking.format_of(fmt, input_path),
+                fmt=fmt,
                 paths=paths,
                 session=loaded,
                 session_id=session_id,
@@ -179,15 +180,16 @@ def unmask(
         click.echo("Error: unmask needs --map FILE or --session ID", err=True)
         sys.exit(1)
     try:
-        source = _read_input(text, use_stdin, input_path)
+        app = Privyx()
+        fmt = app.masking.format_of(fmt, input_path)
+        source = _read_input(text, use_stdin, input_path, fmt)
         if source is None:
             click.echo("Usage: privyx unmask [--stdin | -i FILE] --map FILE <text>")
             sys.exit(1)
-        app = Privyx()
         result = asyncio.run(
             app.masking.unmask(
                 source,
-                fmt=app.masking.format_of(fmt, input_path),
+                fmt=fmt,
                 paths=paths,
                 session=_load_map(map_path) if map_path else None,
                 session_id=session_id,
@@ -204,7 +206,9 @@ def unmask(
 # inside the event loop.
 
 
-def _read_input(text: tuple[str, ...], use_stdin: bool, input_path: str | None) -> str | None:
+def _read_input(
+    text: tuple[str, ...], use_stdin: bool, input_path: str | None, fmt: str
+) -> str | None:
     """Return the input, or ``None`` when no source was given at all.
 
     ``None`` is distinct from ``""``: an empty file is valid input.
@@ -212,7 +216,11 @@ def _read_input(text: tuple[str, ...], use_stdin: bool, input_path: str | None) 
     if use_stdin or input_path == "-":
         return sys.stdin.read()
     if input_path:
-        return Path(input_path).read_text(encoding="utf-8")
+        # Universal newline translation would turn a lone CR into a JSONL boundary.
+        with Path(input_path).open(
+            encoding="utf-8", newline="" if fmt == "jsonl" else None
+        ) as file:
+            return file.read()
     return " ".join(text) if text else None
 
 
