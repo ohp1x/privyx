@@ -1025,7 +1025,7 @@ Read the audit trail. `FILE` defaults to `features.audit.path`, which is
 `~/.privyx/audit.log` unless you set one.
 
 ```bash
-privyx audit stats [FILE] [--since 24h] [--json]
+privyx audit stats [FILE] [--since 24h] [--json] [--by-model]
 privyx audit tail [FILE] [-n 20] [--no-follow]
 privyx audit watch [SESSION_ID] [-n 20] [--no-follow]
 privyx audit find [FILE] --conversation -
@@ -1035,12 +1035,40 @@ privyx audit find [FILE] --conversation -
 |---|---|---|
 | `stats` | `--since` | Count events at or after the cutoff given by a duration such as `30m`, `12h`, `7d`, or `2w`. Use `0s` to set the cutoff to the current time. Omit the option to count the entire log. |
 | `stats` | `--json` | Write the summary as JSON. |
+| `stats` | `--by-model` | Include response counts, reported tokens, and estimated USD costs per model. |
 | `tail` | `-n`, `--lines` | Recent events to show first. Default `10`. |
 | `tail` | `--follow` / `--no-follow` | Keep printing new events (default) or stop. |
 | `watch` | | What masking changed in each exchange, from the [tap](../observability/tap.md), as a word diff. Needs `proxy.tap: true`. |
 | `watch` | `-n`, `--lines` | Recent records to show first. Default `10`. |
 | `watch` | `--follow` / `--no-follow` | Keep showing new records (default) or stop. |
 | `find` | `--conversation` | The events of one agent conversation, given its ID in a file or on stdin (`-`), such as Claude Code's session ID. Needs [`features.audit.conversation_ref`](../observability/audit-events.md#finding-a-conversation). |
+
+For a usage and cost breakdown of the last day, run:
+
+```bash
+privyx audit stats --since 24h --by-model
+privyx audit stats --since 24h --by-model --json
+```
+
+The breakdown counts completed `proxy.response` records in the selected
+window, including delivered HTTP error responses and older records without a
+status. It excludes aborted streams and failed exchanges (`proxy.error`).
+The four token counts are the normalized usage
+already written to the trail. Missing, invalid, negative, or boolean counts
+are not added; responses with any missing or invalid count are marked as
+incomplete. Estimates reuse the built-in prices and
+[`features.audit.prices`](configuration.md#features), covering only valid
+reported counts for priced models, not provider bills.
+
+With `--json`, the usual summary gains a `by_model` object: `models` contains
+one row per model (with `model: null` for unnamed models), its response count,
+`tokens`, `usage_responses` (responses with at least one usable count),
+`incomplete_usage_responses`, and `estimated_cost_usd`. An unavailable
+estimate is `null`, not zero. The object's `responses`, `priced_responses`,
+`incomplete_usage_responses`, and `priced_estimated_cost_usd` summarize
+coverage and the combined priced-only estimate. A response with only some
+valid counts may contribute to that estimate and still be marked incomplete.
+The default summary is unchanged without `--by-model`.
 
 See [Audit events](../observability/audit-events.md#forward-proxy-decisions) for
 the forward decision totals and what each event holds.

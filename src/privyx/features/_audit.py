@@ -50,7 +50,7 @@ class AuditTrail(Feature):
 
     class Options(Feature.Options):
         path: str = "~/.privyx/audit.log"
-        #: Model-id prefix -> USD per million tokens, for ``privyx session show``.
+        #: Model-id prefix -> USD per million tokens, for session and audit estimates.
         prices: dict[str, ModelPrice] = Field(default_factory=dict)
         #: Add ``conversation_ref`` to each ``proxy.request`` of Claude Code or Codex.
         conversation_ref: bool = False

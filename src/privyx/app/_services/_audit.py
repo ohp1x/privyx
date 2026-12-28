@@ -7,18 +7,45 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import time
 from collections import deque
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Mapping
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from privyx.app._privyx import Privyx
     from privyx.features import AuditStats
+
+
+_TOKEN_KINDS = ("input", "output", "cache_read", "cache_write")
+
+
+@dataclass
+class ModelTotals:
+    """One model's complete replies, reported counts, and available cost estimate."""
+
+    model: str | None
+    responses: int = 0
+    tokens: dict[str, int] = field(default_factory=lambda: dict.fromkeys(_TOKEN_KINDS, 0))
+    usage_responses: int = 0
+    incomplete_usage_responses: int = 0
+    estimated_cost_usd: float | None = None
+
+
+@dataclass(frozen=True)
+class ModelBreakdown:
+    """Estimates for priced models with usable counts, not total provider billing."""
+
+    models: list[ModelTotals]
+    responses: int
+    priced_responses: int
+    incomplete_usage_responses: int
+    priced_estimated_cost_usd: float | None
 
 
 @dataclass(frozen=True)
@@ -28,6 +55,7 @@ class Totals:
     path: Path
     stats: AuditStats
     skipped: int
+    by_model: ModelBreakdown | None = None
 
 
 class Audit:
@@ -48,8 +76,13 @@ class Audit:
         """``file``, or the configured ``features.audit.path``."""
         return file or Path(os.path.expanduser(self._app.features.options("audit").path))
 
-    def totals(self, file: Path | None = None, *, since: float | None = None) -> Totals:
+    def totals(
+        self, file: Path | None = None, *, since: float | None = None, by_model: bool = False
+    ) -> Totals:
         """The totals of the trail, of the last ``since`` seconds when given.
+
+        Opt in to ``by_model`` to summarize completed replies with the
+        configured model prices and coverage of usable token counts.
 
         Raises:
             OSError: If the trail cannot be read.
@@ -58,16 +91,24 @@ class Audit:
 
         cutoff = time.time() - since if since is not None else None
         stats, skipped = AuditStats(), 0
+        models: dict[str | None, ModelTotals] | None = {} if by_model else None
         path = self.path(file)
         for record in self.records(path):
             try:
                 if record is None:
                     raise ValueError
-                if cutoff is None or record["ts"] >= cutoff:
-                    stats.add(record)
+                if cutoff is not None and not record["ts"] >= cutoff:
+                    continue
+                stats.add(record)
             except (KeyError, TypeError, ValueError):
                 skipped += 1
-        return Totals(path, stats, skipped)
+                continue
+            if models is not None:
+                _add_model(models, record)
+        breakdown = None
+        if models is not None:
+            breakdown = _model_breakdown(models, self._app.features.options("audit").prices)
+        return Totals(path, stats, skipped, breakdown)
 
     def records(self, file: Path | None = None) -> Iterator[dict[str, Any] | None]:
         """Each line of the trail as a record, or ``None`` for one that is not.
@@ -142,6 +183,66 @@ class Audit:
         if session_id is not None:
             return [tap_file(directory, session_id)]
         return sorted(directory.glob("*.jsonl")) if directory.is_dir() else []
+
+
+def _add_model(models: dict[str | None, ModelTotals], record: dict[str, Any]) -> None:
+    """Fold an accepted response into its model without retaining the event or session."""
+    from privyx.observability.usage import safe_model
+
+    if record.get("event") != "proxy.response" or record.get("aborted", False) is not False:
+        return
+    status = record.get("status", 200)
+    if not isinstance(status, int) or not 100 <= status < 600:
+        return
+
+    name = record.get("model")
+    model = name if isinstance(name, str) and (name in models or safe_model(name)) else None
+    if model not in models:
+        models[model] = ModelTotals(model)
+    totals = models[model]
+    totals.responses += 1
+    reported = record.get("usage")
+    counts = {}
+    if isinstance(reported, dict):
+        for kind in _TOKEN_KINDS:
+            value = reported.get(kind)
+            if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+                counts[kind] = value
+    for kind, count in counts.items():
+        totals.tokens[kind] += count
+    totals.usage_responses += bool(counts)
+    totals.incomplete_usage_responses += len(counts) != len(_TOKEN_KINDS)
+
+
+def _model_breakdown(
+    models: dict[str | None, ModelTotals], prices: Mapping[str, Any]
+) -> ModelBreakdown:
+    from privyx.observability.usage import cost
+
+    rows = [models[name] for name in sorted(models, key=lambda name: (name is None, name or ""))]
+    known: list[float] = []
+    priced = 0
+    for row in rows:
+        if row.model is None or not row.usage_responses:
+            continue
+        # A malformed enormous count or non-finite price must not turn an
+        # unavailable estimate into invalid JSON or a misleading zero.
+        try:
+            estimate = cost(row.model, row.tokens, prices)
+        except OverflowError:
+            continue
+        if estimate is not None and math.isfinite(estimate):
+            row.estimated_cost_usd = estimate
+            known.append(estimate)
+            priced += row.usage_responses
+    combined = sum(known) if known else None
+    return ModelBreakdown(
+        rows,
+        sum(row.responses for row in rows),
+        priced,
+        sum(row.incomplete_usage_responses for row in rows),
+        combined if combined is not None and math.isfinite(combined) else None,
+    )
 
 
 def _records(lines: Iterable[str]) -> Iterator[dict[str, Any] | None]:

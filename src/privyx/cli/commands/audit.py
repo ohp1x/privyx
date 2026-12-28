@@ -14,13 +14,17 @@ import re
 import time
 from collections import deque
 from collections.abc import Mapping
+from dataclasses import asdict
 from pathlib import Path
-from typing import Any, TextIO
+from typing import TYPE_CHECKING, Any, TextIO
 
 import click
 
 from privyx.cli._options import json_option
 from privyx.cli.commands.session import _duration, _ts
+
+if TYPE_CHECKING:
+    from privyx.app._services._audit import ModelBreakdown
 
 _FILE = click.argument("file", required=False, type=click.Path(dir_okay=False, path_type=Path))
 
@@ -38,15 +42,16 @@ def audit() -> None:
 @click.option(
     "--since", callback=_duration, help="Only count events from the last 30m, 12h, 7d, 2w."
 )
+@click.option("--by-model", is_flag=True, help="Include token usage and estimated cost per model.")
 @json_option
-def stats(file: Path | None, since: int | None, as_json: bool) -> None:
+def stats(file: Path | None, since: int | None, as_json: bool, by_model: bool) -> None:
     """Summarize requests, forward decisions, errors, sessions, and masked entities."""
     from privyx.app import Privyx
     from privyx.core import PrivyxError
     from privyx.events import breakdown
 
     try:
-        found = Privyx().audit.totals(file, since=since)
+        found = Privyx().audit.totals(file, since=since, by_model=by_model)
     except FileNotFoundError as exc:
         raise _no_trail(file) from exc
     except (PrivyxError, OSError) as exc:
@@ -56,7 +61,7 @@ def stats(file: Path | None, since: int | None, as_json: bool) -> None:
     events = totals.events
     forward = totals.forward
     if as_json:
-        summary = {
+        summary: dict[str, Any] = {
             "path": str(path),
             "first": totals.first_ts,
             "last": totals.last_ts,
@@ -70,6 +75,8 @@ def stats(file: Path | None, since: int | None, as_json: bool) -> None:
             "forward": forward,
             "skipped": skipped,
         }
+        if found.by_model is not None:
+            summary["by_model"] = asdict(found.by_model)
         click.echo(json.dumps(summary, indent=2))
         return
     if not events:
@@ -106,8 +113,32 @@ def stats(file: Path | None, since: int | None, as_json: bool) -> None:
             click.echo("\nMasked by entity type:")
             for name, count in totals.entities.most_common():
                 click.echo(f"  {name:<{width}}  {count}")
+    if found.by_model is not None:
+        _by_model(found.by_model)
     if skipped:
         click.echo(f"Skipped {skipped} unreadable line(s)", err=True)
+
+
+def _by_model(breakdown: ModelBreakdown) -> None:
+    click.echo("\nBy model (completed responses):")
+    for row in breakdown.models:
+        estimate = (
+            f"~${row.estimated_cost_usd:.4f}"
+            if row.estimated_cost_usd is not None
+            else "unavailable"
+        )
+        click.echo(
+            f"  {row.model or '(unnamed)'}: {row.responses} response(s), estimate {estimate}"
+        )
+        click.echo(f"    {_tokens(row.tokens)}")
+        if row.incomplete_usage_responses:
+            click.echo(f"    Incomplete usage: {row.incomplete_usage_responses} response(s)")
+    combined = breakdown.priced_estimated_cost_usd
+    estimate = f"~${combined:.4f}" if combined is not None else "unavailable"
+    coverage = f"{breakdown.priced_responses}/{breakdown.responses} responses with priced usage"
+    click.echo(f"Estimated cost (priced responses only): {estimate} USD ({coverage})")
+    if breakdown.incomplete_usage_responses:
+        click.echo(f"Incomplete usage: {breakdown.incomplete_usage_responses} response(s)")
 
 
 @audit.command("tail")

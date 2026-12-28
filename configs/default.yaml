@@ -252,7 +252,7 @@
 #   audit:
 #     enabled: true
 #     path: ~/.privyx/audit.log
-#     # Model-id prefix -> USD per million tokens, for `privyx session show`.
+#     # Model-id prefix -> USD per million tokens, for session and audit estimates.
 #     # Example, claude-sonnet: {input: 3, output: 15}
 #     prices: {}
 #     # Mark each request of Claude Code or Codex with its conversation, a

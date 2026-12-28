@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- **CLI:** opt in to per-model usage and priced-only cost estimates across an audit log time window with `audit stats --by-model`
 - **Proxy:** set `server.max_body_bytes` to reject oversized HTTP request bodies at the ASGI edge before masking or forwarding
 - **Proxy:** opt in to replacing old duplicate Anthropic tool output and oversized Python tracebacks with markers while preserving tool call IDs and turn order
 
