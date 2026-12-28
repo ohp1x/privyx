@@ -60,6 +60,7 @@ def compose(
     """
     from privyx.app._plugins import load_plugins
     from privyx.proxy._asgi import create_app, limit_proxy_requests, observe_scope
+    from privyx.proxy._body_limit import limit_request_body
 
     if settings.proxy.mode == "forward":
         raise ConfigError("Forward mode must run through privyx proxy, outside ASGI and privyx run")
@@ -87,6 +88,8 @@ def compose(
         if settings.server.max_in_flight is not None:
             stack = observe_scope(stack)
         stack = factory(stack, **options)
+    if settings.server.max_body_bytes is not None:
+        stack = limit_request_body(stack, settings.server.max_body_bytes)
     if settings.server.max_in_flight is not None:
         stack = limit_proxy_requests(stack, router, settings.server.max_in_flight)
     return stack, router

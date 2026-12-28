@@ -300,12 +300,15 @@ def test_env_provider_and_agent_selection_match_config(
     assert expected.settings.model_dump() == loaded.settings.model_dump()
 
 
-def test_max_in_flight_from_text_sources(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("name", ["max_in_flight", "max_body_bytes"])
+def test_server_limit_from_text_sources(
+    name: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     file = tmp_path / "limit.yaml"
-    file.write_text('server: {max_in_flight: "${MAX_REQUESTS:-2}"}\n')
-    assert load_config(file).server.max_in_flight == 2
-    monkeypatch.setenv("PRIVYX_SERVER__MAX_IN_FLIGHT", "3")
-    assert load_config(file).server.max_in_flight == 3
+    file.write_text(f'server: {{{name}: "${{LIMIT:-2}}"}}\n')
+    assert getattr(load_config(file).server, name) == 2
+    monkeypatch.setenv(f"PRIVYX_SERVER__{name.upper()}", "3")
+    assert getattr(load_config(file).server, name) == 3
 
 
 def test_server_config_round_trip(tmp_path: Path) -> None:
@@ -314,10 +317,11 @@ def test_server_config_round_trip(tmp_path: Path) -> None:
 
     config = Privyx().config
     path = tmp_path / "server.yaml"
-    assert config.get("server.max_in_flight") is None
-    assert config.explain("server.max_in_flight").value is None
-    assert "max_in_flight" not in config.get("server")
+    for name in ("max_in_flight", "max_body_bytes"):
+        assert config.get(f"server.{name}") is None
+        assert config.explain(f"server.{name}").value is None
+        assert name not in config.get("server")
     config.set("server", config.get("server"), file=path)
     assert load_config(path).server == ServerConfig()
-    for server in [ServerConfig(), ServerConfig(max_in_flight=2)]:
+    for server in [ServerConfig(), ServerConfig(max_in_flight=2, max_body_bytes=1024)]:
         assert ServerConfig.model_validate(server.model_dump()) == server

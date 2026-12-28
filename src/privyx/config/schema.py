@@ -408,20 +408,24 @@ class ServerConfig(BaseModel):
     max_in_flight: Annotated[int, Field(strict=True, gt=0)] | SkipJsonSchema[None] = Field(
         default_factory=lambda: None
     )
+    max_body_bytes: Annotated[int, Field(strict=True, gt=0)] | SkipJsonSchema[None] = Field(
+        default_factory=lambda: None
+    )
     tls: TLSConfig = Field(default_factory=TLSConfig)
 
     @model_serializer(mode="wrap")
     def _omit_absent_limit(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
         data: dict[str, Any] = handler(self)
-        if self.max_in_flight is None:
-            data.pop("max_in_flight", None)
+        for name in ("max_in_flight", "max_body_bytes"):
+            if data.get(name) is None:
+                data.pop(name, None)
         return data
 
-    @field_validator("max_in_flight")
+    @field_validator("max_in_flight", "max_body_bytes")
     @classmethod
-    def _positive_limit(cls, value: int | None) -> int:
+    def _positive_limit(cls, value: int | None, info: ValidationInfo) -> int:
         if value is None:
-            raise ValueError("omit max_in_flight to leave proxy requests unlimited")
+            raise ValueError(f"omit {info.field_name} to leave proxy requests unlimited")
         return value
 
 

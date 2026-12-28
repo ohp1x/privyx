@@ -129,16 +129,17 @@ async def test_a_stream_reaches_the_client_as_it_arrives(monkeypatch: pytest.Mon
     assert calls == ["edge"]
 
 
+@pytest.mark.parametrize("name", ["max_in_flight", "max_body_bytes"])
 @pytest.mark.parametrize("value", [None, False, True, 0, -1, 1.5, "2"])
-def test_max_in_flight_requires_a_positive_integer(value: Any) -> None:
+def test_server_limit_requires_a_positive_integer(name: str, value: Any) -> None:
     from pydantic import ValidationError
 
     from privyx.config.schema import ServerConfig
 
     with pytest.raises(ValidationError):
-        ServerConfig.model_validate({"max_in_flight": value})
-    assert ServerConfig(max_in_flight=2).max_in_flight == 2
-    assert ServerConfig().max_in_flight is None
+        ServerConfig.model_validate({name: value})
+    assert getattr(ServerConfig.model_validate({name: 2}), name) == 2
+    assert getattr(ServerConfig(), name) is None
 
 
 @pytest.mark.parametrize("served", [None, {"/chat": "openai"}])
@@ -224,7 +225,10 @@ async def test_limit_covers_response_send_and_only_proxy_routes(served: Any, end
 
 
 @pytest.mark.parametrize("hold", ["pipeline", "buffer"])
-async def test_limit_surrounds_body_reading_and_response_buffering_middleware(hold: str) -> None:
+@pytest.mark.parametrize("body_limit", [False, True])
+async def test_limit_surrounds_body_reading_and_response_buffering_middleware(
+    hold: str, body_limit: bool
+) -> None:
     from privyx.app._serve import compose
     from privyx.proxy._pipeline import Reply
 
@@ -256,7 +260,10 @@ async def test_limit_surrounds_body_reading_and_response_buffering_middleware(ho
                 await release.wait()
             return Reply(200, body=b"ok")
 
-    px = Privyx(server={"max_in_flight": 1})
+    limits = {"max_in_flight": 1}
+    if body_limit:
+        limits["max_body_bytes"] = 8
+    px = Privyx(server=limits)
     px.add_middleware(buffer)
     stack, router = compose(px, px.settings)
     router.state.pipeline = Pipeline()
@@ -266,7 +273,12 @@ async def test_limit_surrounds_body_reading_and_response_buffering_middleware(ho
         first = asyncio.create_task(client.post("/v1/messages", content=b"first"))
         try:
             await asyncio.wait_for(entered.wait(), 3)
-            second = await client.post("/v1/messages", content=b"second")
+
+            async def unread() -> AsyncIterator[bytes]:
+                raise AssertionError("a full proxy must reject before the upload is buffered")
+                yield b""
+
+            second = await client.post("/v1/messages", content=unread())
             assert (second.status_code, len(reads)) == (503, 1)
             assert (await client.get("/health")).status_code == 200
         finally:

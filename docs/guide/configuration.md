@@ -290,7 +290,14 @@ to migrate an older file.
 | `port` | `8000` | Port the proxy listens on. |
 | `workers` | `1` | Server processes. More than one needs a vault they all share: `sqlite` with a file in `dsn`, or `redis`. A feature that keeps its state in one process, such as `budget`, is refused with more than one, and each worker of `metrics` counts its own requests. `privyx run` always serves with one. |
 | `max_in_flight` | unlimited | Positive integer limiting active transparent or gateway requests per ASGI app instance (per worker). When full, the proxy returns HTTP 503 before the first body read, proxy dispatch, or response start on a proxy route, whichever comes first. A slot stays occupied until the response, including middleware output, finishes or is cancelled. Health, metrics, plugin routes, the forward proxy and in-process SDK transports are exempt. |
+| `max_body_bytes` | unlimited | Maximum bytes in one HTTP request body at the transparent or gateway ASGI server, including local and plugin routes. A larger body gets an empty HTTP 413 before middleware, masking, or forwarding. The forward proxy has its own `proxy.forward.max_body_bytes`; in-process SDK clients are unaffected. |
 | `tls` | see below | HTTPS settings. |
+
+When set, the body limit rejects a declared length above the limit without reading
+the body and counts received bytes even when the length is missing. It buffers
+accepted requests before handing them to the app, so uploads no longer stream
+to their destination. Response streaming is unchanged. With both limits set,
+concurrency admission runs before the body limit reads a proxy request.
 
 Middleware that rewrites routes should pass the updated ASGI scope downstream before
 reading the body. Admission at a body read uses the route visible to the reader.

@@ -23,6 +23,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from privyx.config.schema import ProxyConfig, Settings
 from privyx.core import Exchange
+from privyx.proxy._body_limit import limit_request_body
 from privyx.proxy._plugin_routes import include_router
 
 if TYPE_CHECKING:
@@ -102,8 +103,13 @@ def create_app(
     else:
         for route in served:
             app.post(_route_path(route))(_proxy)
-    if not limit_at_edge and settings is not None and settings.server.max_in_flight is not None:
-        app.add_middleware(limit_proxy_requests, router=app, maximum=settings.server.max_in_flight)
+    if not limit_at_edge and settings is not None:
+        if settings.server.max_body_bytes is not None:
+            app.add_middleware(limit_request_body, maximum=settings.server.max_body_bytes)
+        if settings.server.max_in_flight is not None:
+            app.add_middleware(
+                limit_proxy_requests, router=app, maximum=settings.server.max_in_flight
+            )
     return app
 
 
