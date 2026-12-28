@@ -27,8 +27,9 @@ Where original values exist while Privyx runs, and for how long. The
   stores ciphertext instead.
 - On POSIX, the SQLite vault file, with its `-wal` and `-shm` files, and the
   audit log are made readable by their owner only (`0600`) whenever Privyx
-  opens them. A new `privyx mask --map` file is created owner-only; an existing
-  one keeps its mode, so `chmod 600` it.
+  opens them. A `privyx mask --map` file is made owner-only (`0600`) on every
+  successful save; a failed save leaves an existing map and its permissions
+  unchanged.
 - `~/.privyx`, which holds the anchor key, the config `privyx config set`
   writes, and the list of trusted config files, is created with mode `0700`,
   as is every directory Privyx creates on the way to the vault or the audit log.

@@ -8,12 +8,14 @@ that quietly hardcodes its own detector or vault and ignores ``--config``.
 from __future__ import annotations
 
 import base64
+import errno
 import json
 import os
 import re
+import tempfile
 import time
 from collections.abc import AsyncIterator, Iterator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -3399,6 +3401,192 @@ def test_mask_continues_an_existing_map_instead_of_overwriting_it(
     assert first.stdout.strip() in second.stdout
     mapping = json.loads(map_path.read_text(encoding="utf-8"))["mapping"]
     assert sorted(mapping.values()) == [EMAIL, "bob@example.com"]
+
+
+def test_mask_continues_a_linked_map_privately(runner: CliRunner, tmp_path: Path) -> None:
+    target = tmp_path / "map.json"
+    link = tmp_path / "link.json"
+    link.symlink_to(target.name)
+    first = runner.invoke(cli, ["mask", "--map", str(link), EMAIL])
+    assert first.exit_code == 0
+    assert target.exists() and link.is_symlink()
+    target.chmod(0o644)
+    second = runner.invoke(cli, ["mask", "--map", str(link), "bob@example.net"])
+    assert second.exit_code == 0
+    assert link.is_symlink()
+    assert target.stat().st_mode & 0o777 == 0o600
+    masked = f"{first.stdout.strip()} and {second.stdout.strip()}"
+    restored = runner.invoke(cli, ["unmask", "--map", str(target), masked])
+    assert restored.exit_code == 0
+    assert restored.stdout.strip() == f"{EMAIL} and bob@example.net"
+
+
+@pytest.mark.usefixtures("counters")
+@pytest.mark.parametrize("via_symlink", [False, True])
+def test_mask_rejects_a_hard_linked_map(
+    runner: CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, via_symlink: bool
+) -> None:
+    from privyx.app._services._masking import Masking
+
+    target = tmp_path / "map.json"
+    alias = tmp_path / "alias.json"
+    first = runner.invoke(cli, ["mask", "--map", str(target), EMAIL])
+    assert first.exit_code == 0
+    before = target.read_bytes()
+    os.link(target, alias)
+    path = alias
+    if via_symlink:
+        path = tmp_path / "symlink.json"
+        path.symlink_to(alias.name)
+    output = tmp_path / "masked.txt"
+
+    async def unexpected(*args: Any, **kwargs: Any) -> None:
+        pytest.fail("a hard-linked map must be rejected before masking")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Masking, "mask", unexpected)
+        for name in (target, path):
+            failed = runner.invoke(
+                cli, ["mask", "--map", str(name), "bob@example.net", "-o", str(output)]
+            )
+            assert failed.exit_code == 1
+            assert "hard-linked" in failed.stderr
+            assert failed.stdout == ""
+            assert not output.exists()
+    assert target.samefile(alias)
+    assert target.stat().st_nlink == 2
+    assert target.read_bytes() == alias.read_bytes() == before
+    if via_symlink:
+        assert path.is_symlink() and path.samefile(alias)
+    for name in (target, path):
+        restored = runner.invoke(cli, ["unmask", "--map", str(name), first.stdout.strip()])
+        assert restored.exit_code == 0
+        assert restored.stdout.strip() == EMAIL
+
+
+def test_mask_rejects_a_hard_link_created_during_save(
+    runner: CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = tmp_path / "map.json"
+    alias = tmp_path / "alias.json"
+    first = runner.invoke(cli, ["mask", "--map", str(target), EMAIL])
+    assert first.exit_code == 0
+    before = target.read_bytes()
+    chmod = os.chmod
+
+    def link_after_write(path: str, mode: int) -> None:
+        chmod(path, mode)
+        if Path(path).parent == tmp_path and Path(path).name.startswith(".privyx-"):
+            os.link(target, alias)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "chmod", link_after_write)
+        failed = runner.invoke(cli, ["mask", "--map", str(target), "bob@example.net"])
+
+    assert failed.exit_code == 1
+    assert "hard-linked" in failed.stderr
+    assert failed.stdout == ""
+    assert target.samefile(alias)
+    assert target.stat().st_nlink == 2
+    assert target.read_bytes() == alias.read_bytes() == before
+    assert set(tmp_path.iterdir()) == {target, alias}
+    restored = runner.invoke(cli, ["unmask", "--map", str(alias), first.stdout.strip()])
+    assert restored.exit_code == 0
+    assert restored.stdout.strip() == EMAIL
+
+
+@pytest.mark.parametrize("via_symlink", [False, True])
+def test_mask_rejects_a_missing_intermediate_directory(
+    runner: CliRunner, tmp_path: Path, via_symlink: bool
+) -> None:
+    existing = tmp_path / "map.json"
+    first = runner.invoke(cli, ["mask", "--map", str(existing), EMAIL])
+    assert first.exit_code == 0
+    before = existing.read_bytes()
+    path = tmp_path / "missing" / ".." / existing.name
+    if via_symlink:
+        link = tmp_path / "link.json"
+        link.symlink_to(path)
+        path = link
+    failed = runner.invoke(cli, ["mask", "--map", str(path), "bob@example.net"])
+    assert failed.exit_code == 1
+    assert existing.read_bytes() == before
+
+
+@pytest.mark.parametrize("suffix", ["/", "/."])
+def test_mask_does_not_treat_a_directory_path_as_a_map(
+    runner: CliRunner, tmp_path: Path, suffix: str
+) -> None:
+    existing = tmp_path / "map.json"
+    first = runner.invoke(cli, ["mask", "--map", str(existing), EMAIL])
+    assert first.exit_code == 0
+    before = existing.read_bytes()
+    failed = runner.invoke(cli, ["mask", "--map", str(existing) + suffix, "bob@example.net"])
+    assert failed.exit_code == 1
+    assert existing.read_bytes() == before
+
+
+def test_mask_does_not_replace_a_read_only_map(runner: CliRunner, tmp_path: Path) -> None:
+    map_path = tmp_path / "map.json"
+    first = runner.invoke(cli, ["mask", "--map", str(map_path), EMAIL])
+    assert first.exit_code == 0
+    before = map_path.read_bytes()
+    map_path.chmod(0o400)
+    if os.access(map_path, os.W_OK):
+        pytest.skip("this account can write read-only files")
+    failed = runner.invoke(cli, ["mask", "--map", str(map_path), "bob@example.net"])
+    assert failed.exit_code == 1
+    assert map_path.read_bytes() == before
+
+
+@pytest.mark.parametrize("failure", ["create", "open", "write", "close", "replace"])
+def test_failed_map_update_preserves_earlier_output(
+    runner: CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str
+) -> None:
+    map_path = tmp_path / "map.json"
+    first = runner.invoke(cli, ["mask", "--map", str(map_path), EMAIL])
+    assert first.exit_code == 0
+    before = map_path.read_bytes()
+
+    def no_space(*args: object) -> None:
+        raise OSError(errno.ENOSPC, "simulated full disk")
+
+    fdopen = os.fdopen
+    opened: list[int] = []
+
+    @contextmanager
+    def failing_writer(fd: int, *args: Any, **kwargs: Any) -> Iterator[Any]:
+        if failure == "open":
+            opened.append(fd)
+            no_space()
+        with fdopen(fd, *args, **kwargs) as stream:
+            if failure == "write":
+                stream.write = no_space
+            yield stream
+        if failure == "close":
+            no_space()
+
+    with monkeypatch.context() as patch:
+        if failure == "create":
+            patch.setattr(tempfile, "mkstemp", lambda **_: no_space())
+        elif failure == "replace":
+            patch.setattr(os, "replace", no_space)
+        else:
+            patch.setattr(os, "fdopen", failing_writer)
+        failed = runner.invoke(cli, ["mask", "--map", str(map_path), "bob@example.net"])
+
+    assert failed.exit_code == 1
+    assert "simulated full disk" in failed.stderr
+    assert failed.stdout == ""
+    if failure == "open":
+        with pytest.raises(OSError) as closed:
+            os.fstat(opened[0])
+        assert closed.value.errno == errno.EBADF
+    assert map_path.read_bytes() == before
+    assert list(tmp_path.iterdir()) == [map_path]
+    restored = runner.invoke(cli, ["unmask", "--map", str(map_path), first.stdout.strip()])
+    assert restored.exit_code == 0
+    assert restored.stdout.strip() == EMAIL
 
 
 @pytest.mark.parametrize("layered", [False, True], ids=["single-file", "with-include"])

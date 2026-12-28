@@ -11,6 +11,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Proxy:** set `server.max_body_bytes` to reject oversized HTTP request bodies at the ASGI edge before masking or forwarding
 - **Proxy:** opt in to replacing old duplicate Anthropic tool output and oversized Python tracebacks with markers while preserving tool call IDs and turn order
 
+### Fixed
+
+- **CLI:** keep the previous `--map` file usable if saving an updated mapping fails; refuse updates to hard-linked maps to prevent their mappings from diverging
+
 ## [0.4.12] - 2026-12-23
 
 ### Added

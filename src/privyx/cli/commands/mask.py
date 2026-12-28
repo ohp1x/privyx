@@ -19,12 +19,14 @@ import os
 import signal
 import sys
 from collections.abc import Callable
+from contextlib import suppress
 from pathlib import Path
 
 import click
 
 from privyx.cli._options import drop_stdout, interrupt
 from privyx.core import Session
+from privyx.security.files import replace_file, require_single_link
 
 #: Input formats.  ``auto`` looks at the input file's extension.
 _FORMATS = ("auto", "text", "json", "jsonl")
@@ -91,7 +93,8 @@ def mask(
     given the same --map file or --session id.
 
     An existing --map file is continued, not overwritten: masking a second
-    document against it keeps the tokens the first one was given.
+    document against it keeps the tokens the first one was given. Updates to
+    hard-linked maps are refused; unmask can still read them.
 
     With --stream, each line of stdin is masked and written as soon as it is
     read, so `tail -f app.log | privyx mask --stream | ...` never waits for
@@ -110,7 +113,12 @@ def mask(
         if source is None:
             click.echo("Usage: privyx mask [--stdin | -i FILE] <text>")
             sys.exit(1)
-        loaded = _load_map(map_path) if map_path and Path(map_path).exists() else None
+        # Continue the same file even when --map names it through a symlink.
+        target = _map_target(map_path) if map_path else None
+        loaded = None
+        if target is not None:
+            with suppress(FileNotFoundError):
+                loaded = _load_map(target, for_update=True)
         app = Privyx()
         if not map_path and not app.sessions.persistent:
             click.echo(
@@ -128,11 +136,9 @@ def mask(
                 session_id=session_id,
             )
         )
-        if map_path:
-            # The map holds the original values: a new file is owner-only.
-            fd = os.open(map_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-            with os.fdopen(fd, "w", encoding="utf-8") as f:
-                f.write(json.dumps(masked.session.to_dict(), ensure_ascii=False, indent=2) + "\n")
+        if target is not None:
+            data = json.dumps(masked.session.to_dict(), ensure_ascii=False, indent=2) + "\n"
+            replace_file(target, data.encode("utf-8"), 0o600, single_link=True)
         click.echo(f"session: {masked.session.session_id}", err=True)
         _write_output(masked.text, output_path)
     except (PrivyxError, *_EXPECTED) as exc:
@@ -218,8 +224,29 @@ def _write_output(text: str, output_path: str | None) -> None:
     click.echo(text, nl=not text.endswith("\n"))
 
 
-def _load_map(map_path: str) -> Session:
-    return Session.from_dict(json.loads(Path(map_path).read_text(encoding="utf-8")))
+def _map_target(name: str) -> Path:
+    """Follow a map symlink, allowing only the final file to be missing."""
+    while True:
+        try:
+            os.stat(name)
+        except FileNotFoundError:
+            parent, leaf = os.path.split(name)
+            parent = os.path.realpath(parent or ".", strict=True)
+            if not leaf or leaf in {".", ".."}:
+                raise
+            if not os.path.islink(name):
+                return Path(parent) / leaf
+            name = os.path.join(parent, os.readlink(name))
+        else:
+            return Path(os.path.realpath(name, strict=True))
+
+
+def _load_map(map_path: str | Path, *, for_update: bool = False) -> Session:
+    # Replacing a directory entry alone would bypass a read-only map's permissions.
+    with Path(map_path).open("r+" if for_update else "r", encoding="utf-8") as file:
+        if for_update:
+            require_single_link(os.fstat(file.fileno()))
+        return Session.from_dict(json.load(file))
 
 
 def _stream_only(
