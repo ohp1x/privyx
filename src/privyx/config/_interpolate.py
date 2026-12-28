@@ -84,7 +84,10 @@ def _interpolate(value: Any, path: Path, keys: tuple[Any, ...] = ()) -> Any:
 
 def _integer_limit(keys: tuple[Any, ...], text: str) -> str | int:
     """Read the strict integer from a text source, leaving YAML literals typed as written."""
-    if keys in (("server", "max_in_flight"), ("privyx", "server", "max_in_flight")):
+    if keys[:-1] in (("server",), ("privyx", "server")) and keys[-1] in (
+        "max_in_flight",
+        "max_body_bytes",
+    ):
         if re.fullmatch(r"[0-9]+", text):
             return int(text)
     return text

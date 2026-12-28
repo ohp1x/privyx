@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- **Proxy:** set `server.max_body_bytes` to reject oversized HTTP request bodies at the ASGI edge before masking or forwarding
 - **Proxy:** opt in to replacing old duplicate Anthropic tool output and oversized Python tracebacks with markers while preserving tool call IDs and turn order
 
 ## [0.4.12] - 2026-12-23

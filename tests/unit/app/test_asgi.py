@@ -129,16 +129,17 @@ async def test_a_stream_reaches_the_client_as_it_arrives(monkeypatch: pytest.Mon
     assert calls == ["edge"]
 
 
+@pytest.mark.parametrize("name", ["max_in_flight", "max_body_bytes"])
 @pytest.mark.parametrize("value", [None, False, True, 0, -1, 1.5, "2"])
-def test_max_in_flight_requires_a_positive_integer(value: Any) -> None:
+def test_server_limit_requires_a_positive_integer(name: str, value: Any) -> None:
     from pydantic import ValidationError
 
     from privyx.config.schema import ServerConfig
 
     with pytest.raises(ValidationError):
-        ServerConfig.model_validate({"max_in_flight": value})
-    assert ServerConfig(max_in_flight=2).max_in_flight == 2
-    assert ServerConfig().max_in_flight is None
+        ServerConfig.model_validate({name: value})
+    assert getattr(ServerConfig.model_validate({name: 2}), name) == 2
+    assert getattr(ServerConfig(), name) is None
 
 
 @pytest.mark.parametrize("served", [None, {"/chat": "openai"}])
@@ -224,7 +225,10 @@ async def test_limit_covers_response_send_and_only_proxy_routes(served: Any, end
 
 
 @pytest.mark.parametrize("hold", ["pipeline", "buffer"])
-async def test_limit_surrounds_body_reading_and_response_buffering_middleware(hold: str) -> None:
+@pytest.mark.parametrize("body_limit", [False, True])
+async def test_limit_surrounds_body_reading_and_response_buffering_middleware(
+    hold: str, body_limit: bool
+) -> None:
     from privyx.app._serve import compose
     from privyx.proxy._pipeline import Reply
 
@@ -256,7 +260,10 @@ async def test_limit_surrounds_body_reading_and_response_buffering_middleware(ho
                 await release.wait()
             return Reply(200, body=b"ok")
 
-    px = Privyx(server={"max_in_flight": 1})
+    limits = {"max_in_flight": 1}
+    if body_limit:
+        limits["max_body_bytes"] = 8
+    px = Privyx(server=limits)
     px.add_middleware(buffer)
     stack, router = compose(px, px.settings)
     router.state.pipeline = Pipeline()
@@ -266,7 +273,23 @@ async def test_limit_surrounds_body_reading_and_response_buffering_middleware(ho
         first = asyncio.create_task(client.post("/v1/messages", content=b"first"))
         try:
             await asyncio.wait_for(entered.wait(), 3)
-            second = await client.post("/v1/messages", content=b"second")
+
+            async def unread() -> AsyncIterator[bytes]:
+                raise AssertionError("without a body limit, reject before reading the upload")
+                yield b""
+
+            if body_limit:
+                # Raw uploads are checked before concurrency admission sees the rewritten route.
+                async def oversized_chunks() -> AsyncIterator[bytes]:
+                    yield b"12345"
+                    yield b"6789"
+
+                for content in (b"123456789", oversized_chunks()):
+                    oversized = await client.post("/v1/messages", content=content)
+                    assert (oversized.status_code, oversized.content, len(reads)) == (413, b"", 1)
+            second = await client.post(
+                "/v1/messages", content=b"second" if body_limit else unread()
+            )
             assert (second.status_code, len(reads)) == (503, 1)
             assert (await client.get("/health")).status_code == 200
         finally:
@@ -277,8 +300,9 @@ async def test_limit_surrounds_body_reading_and_response_buffering_middleware(ho
 @pytest.mark.parametrize("mode", ["transparent", "gateway"])
 @pytest.mark.parametrize("read_body", [False, True])
 @pytest.mark.parametrize("buffer_response", [False, True])
+@pytest.mark.parametrize("body_limit", [False, True])
 async def test_admission_uses_the_route_after_middleware_rewrites(
-    mode: str, read_body: bool, buffer_response: bool
+    mode: str, read_body: bool, buffer_response: bool, body_limit: bool
 ) -> None:
     from privyx.app._serve import compose
     from privyx.proxy._pipeline import Reply
@@ -311,7 +335,10 @@ async def test_admission_uses_the_route_after_middleware_rewrites(
 
         return middleware
 
-    px = Privyx(proxy={"mode": mode}, server={"max_in_flight": 1})
+    limits = {"max_in_flight": 1}
+    if body_limit:
+        limits["max_body_bytes"] = 8
+    px = Privyx(proxy={"mode": mode}, server=limits)
 
     @px.router.post("/local/status")
     async def local() -> str:
@@ -342,14 +369,90 @@ async def test_admission_uses_the_route_after_middleware_rewrites(
         first = asyncio.create_task(client.post("/v1/messages", content=b"one"))
         try:
             await asyncio.wait_for(entered.wait(), 3)
-            assert (await client.post("/alias", content=b"local")).json() == "local"
+            alias = await client.post("/alias", content=b"local")
+            assert (alias.status_code, alias.json()) == (200, "local")
             second = await asyncio.wait_for(client.post("/local/status", content=b"two"), 2)
             assert (second.status_code, second.content) == (503, b"")
+            if body_limit:
+                # Neither rewrite direction may bypass the body limit, even at capacity.
+                for path in ("/alias", "/local/status"):
+                    oversized = await client.post(path, content=b"123456789")
+                    assert (oversized.status_code, oversized.content) == (413, b"")
             assert calls == ["/v1/messages"]
             assert reads == ([b"one", b"local"] if read_body else [])
         finally:
             release.set()
             await first
+
+
+@pytest.mark.parametrize("mode", ["transparent", "gateway"])
+@pytest.mark.parametrize("body_limit", [False, True])
+async def test_admission_follows_body_dependent_rewrite(mode: str, body_limit: bool) -> None:
+    from starlette.requests import Request
+
+    from privyx.app._serve import compose
+    from privyx.proxy._pipeline import Reply
+
+    entered = asyncio.Event()
+    release = asyncio.Event()
+    received = []
+    forwarded = []
+
+    class Pipeline:
+        async def handle(self, exchange: Any) -> Reply:
+            forwarded.append(b"".join([chunk async for chunk in exchange.body]))
+            entered.set()
+            await release.wait()
+            return Reply(200, body=b"ok")
+
+    def rewrite(app: Any) -> Any:
+        async def middleware(scope: Any, receive: Any, send: Any) -> None:
+            if scope["path"] == "/local/status":
+                body = await Request(scope, receive).body()
+                received.append(body)
+
+                async def replay() -> Any:
+                    return {"type": "http.request", "body": body}
+
+                # The body was read on a local route; after the rewrite, the
+                # actual proxy dispatch must still acquire a slot.
+                scope = dict(scope, path="/v1/messages", raw_path=b"/v1/messages")
+                await app(scope, replay, send)
+            else:
+                await app(scope, receive, send)
+
+        return middleware
+
+    limits = {"max_in_flight": 1}
+    if body_limit:
+        limits["max_body_bytes"] = 8
+    px = Privyx(proxy={"mode": mode}, server=limits)
+
+    @px.router.post("/local/status")
+    async def local() -> str:
+        return "local"
+
+    px.add_middleware(rewrite)
+    stack, router = compose(px, px.settings)
+    router.state.pipeline = Pipeline()
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(stack), base_url="http://test"
+    ) as client:
+        first = asyncio.create_task(client.post("/v1/messages", content=b"one"))
+        try:
+            await asyncio.wait_for(entered.wait(), 3)
+            denied = await client.post("/local/status", content=b"two")
+            assert (denied.status_code, denied.content) == (503, b"")
+            if body_limit:
+                oversized = await client.post("/local/status", content=b"123456789")
+                assert (oversized.status_code, oversized.content) == (413, b"")
+            assert forwarded == [b"one"] and received == [b"two"]
+        finally:
+            release.set()
+            await first
+        assert (await client.post("/local/status", content=b"three")).status_code == 200
+    assert received == [b"two", b"three"]
+    assert forwarded == [b"one", b"three"]
 
 
 @pytest.mark.parametrize("mode", ["transparent", "gateway"])
