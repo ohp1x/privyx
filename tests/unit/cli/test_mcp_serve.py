@@ -317,6 +317,35 @@ async def test_sanitize_masks_json(tmp_path):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("separator", ["\u0085", "\u2028", "\u2029"])
+async def test_sanitize_jsonl_preserves_unicode_values(tmp_path, separator):
+    payload = {"note": f"first{separator}second", "email": "ana@example.com"}
+    source = tmp_path / "data.jsonl"
+    source.write_text(json.dumps(payload, ensure_ascii=False) + "\r\n", encoding="utf-8")
+    config = _sqlite(tmp_path)
+    result, error = await _run("privyx_sanitize_file", {"path": source.name}, config, tmp_path)
+    assert not error
+    assert separator in result["text"] and payload["email"] not in result["text"]
+    restored = await Privyx(str(config)).masking.unmask(
+        result["text"], fmt="jsonl", session_id=result["session_id"]
+    )
+    assert json.loads(restored) == payload
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("separator", ["\u0085", "\u2028", "\u2029"])
+async def test_sanitize_jsonl_rejects_invalid_boundaries(tmp_path, separator):
+    source = tmp_path / "bad.jsonl"
+    source.write_text("{}" + separator + "{}\n", encoding="utf-8")
+    config = _sqlite(tmp_path)
+    args = {"path": source.name, "output_path": "out.jsonl"}
+    result, error = await _run("privyx_sanitize_file", args, config, tmp_path)
+    assert error and result == "file is not valid JSON"
+    assert not (tmp_path / "out.jsonl").exists()
+    assert await Privyx(str(config)).sessions.list() == []
+
+
+@pytest.mark.asyncio
 async def test_tool_errors_say_what_is_wrong(tmp_path):
     (tmp_path / "bad.json").write_text('{"email": "ana@example.com"')
     cases = [

@@ -220,8 +220,11 @@ async def apply(
         return await fn(source)
     if fmt == "jsonl":
         lines = []
-        for line in source.splitlines():
-            if not line.strip():
+        # LF delimits JSONL records; Unicode line separators may be part of a value.
+        # As before, omit one final line ending and normalize CRLF to LF.
+        for line in source.removesuffix("\n").split("\n"):
+            line = line.removesuffix("\r")
+            if not line.strip(" \t\r"):
                 lines.append(line)
                 continue
             lines.append(dumps(await _apply_json(json.loads(line), paths, fn, under)))
