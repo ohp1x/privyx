@@ -417,9 +417,9 @@ class Privyx:
     async def chat_transport(
         self, *, upstream_client: httpx.AsyncClient | None = None
     ) -> AsyncIterator[httpx.AsyncBaseTransport]:
-        """Open an HTTPX transport for in-process async Chat Completions.
+        """Open an ordinary HTTPX transport for in-process async SDK requests.
 
-        Use an OpenAI or generic provider with a Chat Completions endpoint.
+        Use an OpenAI, generic or Anthropic provider.
         Finish requests and consume or close their streams, then close the SDK
         client before leaving this context. A supplied upstream client remains
         caller-owned.
@@ -515,23 +515,26 @@ class Privyx:
 
     @asynccontextmanager
     async def sdk_client(
-        self, client_type: Callable[..., Any], *, upstream_client: httpx.AsyncClient | None = None,
+        self,
+        client_type: Callable[..., Any],
+        *,
+        upstream_client: httpx.AsyncClient | None = None,
         **options: Any,
     ) -> AsyncIterator[Any]:
         """Open an async SDK client backed by the in-process Privyx transport.
 
-        ``client_type`` must accept HTTPX's ``http_client`` option, as the
-        official async OpenAI and Anthropic clients do. A supplied upstream
-        client remains caller-owned.
+        ``client_type`` must accept a compatible HTTP client through its
+        ``http_client`` option, as the official async OpenAI and Anthropic
+        clients do. A supplied ordinary HTTPX upstream client remains caller-owned.
         """
-        import httpx
+        from privyx.app._chat import _sdk_http_client
 
         async with AsyncExitStack() as stack:
             transport = await stack.enter_async_context(
                 self.chat_transport(upstream_client=upstream_client)
             )
             sdk_http = await stack.enter_async_context(
-                httpx.AsyncClient(transport=transport, trust_env=False)
+                _sdk_http_client(client_type, transport)
             )
             options["http_client"] = sdk_http
             client = client_type(**options)

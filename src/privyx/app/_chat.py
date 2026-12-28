@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
+from functools import partial
 from typing import TYPE_CHECKING, Any
 
 import httpx
@@ -73,6 +74,23 @@ class _ChatTransport(httpx.AsyncBaseTransport):
                 reply.status_code, headers=headers, stream=_ByteStream(reply.stream)
             )
         return httpx.Response(reply.status_code, headers=headers, content=reply.body)
+
+
+def _sdk_http_client(client_type: Callable[..., Any], transport: httpx.AsyncBaseTransport) -> Any:
+    """Keep ordinary HTTPX unless the selected Anthropic SDK needs HTTPX2."""
+    candidate = client_type
+    while isinstance(candidate, partial):
+        candidate = candidate.func
+    # OpenAI accepts ordinary HTTPX even when its annotation names HTTPX2.
+    # Anthropic switched packages; check its declared parameter, not a version number.
+    for cls in getattr(candidate, "__mro__", ()):
+        if cls.__module__.partition(".")[0] == "anthropic":
+            hint = getattr(cls.__init__, "__annotations__", {}).get("http_client")
+            if hint is not None and "httpx2.AsyncClient" in str(hint):
+                from privyx.app._httpx2 import _client
+
+                return _client(transport)
+    return httpx.AsyncClient(transport=transport, trust_env=False)
 
 
 class _DialectProvider:
