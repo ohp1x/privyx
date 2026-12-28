@@ -128,6 +128,7 @@ async def listening(
                 routes=table,
                 dialects=dialects,
                 passthrough_unknown=False,
+                context_pruning=settings.proxy.context_pruning,
                 client=client,
                 audit=audit,
                 events=app._events,

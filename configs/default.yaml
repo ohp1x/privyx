@@ -116,6 +116,7 @@
 #   passthrough_unknown: true   # false: paths not in routes get 403
 #   dlp_check: true        # mask copies of masked values, refuse if one is left
 #                          # exact signed thinking remembered from upstream is exempt
+#   context_pruning: false  # opt in to pruning old Anthropic Messages tool output
 #   tap: false             # each masked exchange before and after masking; holds originals
 #   tap_dir: ~/.privyx/tap
 #   # Explicit proxy mode. Empty origin lists deny all requests.
