@@ -3,7 +3,8 @@
 The streaming layer guarantees that chunked output, pseudonymized at the
 boundary, is restored correctly even when a pseudonym is split across chunks.
 SSE envelopes are separated from text transformation: an API format's dialect
-reads its own events (:class:`StreamRouter` subclasses).
+reads its own events (:class:`StreamRouter` subclasses). Names outside
+``__all__`` are shared helpers, not part of the public API.
 """
 
 from __future__ import annotations
@@ -13,6 +14,15 @@ from typing import TYPE_CHECKING, Any
 from privyx.core import lazy_attribute
 
 if TYPE_CHECKING:
+    from privyx.streaming._accounting import FrameAccounting as FrameAccounting
+    from privyx.streaming._accounting import account_unframed as account_unframed
+    from privyx.streaming._accounting import counted_frame as counted_frame
+    from privyx.streaming._accounting import counted_object as counted_object
+    from privyx.streaming._accounting import frame_restorations as frame_restorations
+    from privyx.streaming._accounting import remember_frames as remember_frames
+    from privyx.streaming._accounting import render_object as render_object
+    from privyx.streaming._accounting import separate_frames as separate_frames
+    from privyx.streaming._accounting import uncounted_frame as uncounted_frame
     from privyx.streaming._router import DONE as DONE
     from privyx.streaming._router import (
         LineRouter,
@@ -49,9 +59,24 @@ __all__ = [
     "select_processor_factory",
 ]
 
+_ACCOUNTING = "privyx.streaming._accounting"
 _ROUTER = "privyx.streaming._router"
 #: Each name, imported on first use: masking without a stream needs none of them.
 _LAZY = {
+    **{
+        name: f"{_ACCOUNTING}:{name}"
+        for name in (
+            "FrameAccounting",
+            "account_unframed",
+            "counted_frame",
+            "counted_object",
+            "frame_restorations",
+            "remember_frames",
+            "render_object",
+            "separate_frames",
+            "uncounted_frame",
+        )
+    },
     **{
         name: f"{_ROUTER}:{name}"
         for name in (

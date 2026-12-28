@@ -7,8 +7,7 @@ import json
 import pytest
 
 from privyx.dialects import AnthropicDialect, GeminiDialect, OllamaDialect, ResponsesDialect
-from privyx.streaming import LineRouter, StreamingDeanonymizer
-from privyx.streaming._accounting import FrameAccounting, frame_restorations
+from privyx.streaming import FrameAccounting, LineRouter, StreamingDeanonymizer, frame_restorations
 from privyx.token.codec import FormatCodec
 
 MASKED = "masked-value"

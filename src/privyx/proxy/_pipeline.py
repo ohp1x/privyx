@@ -90,13 +90,14 @@ from privyx.proxy._upstream import (
     upstream_failure,
 )
 from privyx.streaming import (
+    FrameAccounting,
     LineRouter,
     StreamRouter,
+    frame_restorations,
     resolver_for,
     restore_chunks,
     select_processor_factory,
 )
-from privyx.streaming._accounting import FrameAccounting, frame_restorations
 
 if TYPE_CHECKING:
     from privyx.dialects import Dialect

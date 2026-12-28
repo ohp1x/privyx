@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Any
 
 from privyx.core import walk_sync
 from privyx.dialects._base import CONTENT_KEYS, PREFIX_KEYS, Dialect
-from privyx.streaming._accounting import counted_object
+from privyx.streaming import counted_object
 
 if TYPE_CHECKING:
     from privyx.streaming import ObjectStream, StreamDeanonymizer
