@@ -58,6 +58,11 @@ as `{+...+}` (green):
 A streamed reply is shown as the text its events carry. `--no-follow` stops
 after the last records, and `-n` sets how many come first.
 
+Watch resumes at the beginning if a tap file is replaced or shrunk, and
+prints only complete newline-terminated records. It polls file identity and
+size, so reuse of the same inode or truncation followed by regrowth past the
+previous offset between polls can go undetected.
+
 ## Exporting a session for review
 
 ```bash
