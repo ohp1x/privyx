@@ -3650,6 +3650,76 @@ def test_missing_map_allows_distinct_destination(
     assert map_path.read_bytes() == before
 
 
+@pytest.mark.skipif(os.name == "nt", reason="POSIX paths distinguish case in their spelling")
+def test_mask_rechecks_case_alias_after_map_save(
+    runner: CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    directory = tmp_path.resolve()
+    map_path, output_path = directory / "map.json", directory / "MAP.JSON"
+    samefile = Path.samefile
+    write_text = Path.write_text
+
+    def aliased_identity(path: Path, other: Path) -> bool:
+        if {path, other} == {map_path, output_path} and map_path.is_file():
+            # The filesystem can recognize the same file only after it exists.
+            return True
+        return samefile(path, other)
+
+    def aliased_write(path: Path, text: str, *args: Any, **kwargs: Any) -> int:
+        # Model an output open through the alternate spelling on an insensitive volume.
+        return write_text(map_path if path == output_path else path, text, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "samefile", aliased_identity)
+        patch.setattr(Path, "write_text", aliased_write)
+        failed = runner.invoke(
+            cli, ["mask", "--map", str(map_path), "-o", str(output_path), EMAIL]
+        )
+    assert failed.exit_code == 1
+    assert failed.stdout == ""
+    assert "--map and --output must refer to different files" in failed.stderr
+    assert list(directory.iterdir()) == [map_path]
+    before = map_path.read_bytes()
+    mapping = json.loads(before)["mapping"]
+    assert list(mapping.values()) == [EMAIL]
+    restored = runner.invoke(cli, ["unmask", "--map", str(map_path), next(iter(mapping))])
+    assert restored.exit_code == 0, restored.stderr
+    assert restored.stdout.strip() == EMAIL
+    assert map_path.read_bytes() == before
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX paths distinguish case in their spelling")
+def test_mask_case_variant_paths_follow_filesystem_identity(
+    runner: CliRunner, tmp_path: Path
+) -> None:
+    map_path, output_path = tmp_path / "map.json", tmp_path / "MAP.JSON"
+    map_path.touch()
+    aliases = output_path.exists()
+    map_path.unlink()
+
+    masked = runner.invoke(cli, ["mask", "--map", str(map_path), "-o", str(output_path), EMAIL])
+    if aliases:
+        assert masked.exit_code == 1
+        assert masked.stdout == ""
+        assert "--map and --output must refer to different files" in masked.stderr
+        assert set(tmp_path.iterdir()) == {map_path}
+        assert map_path.samefile(output_path)
+    else:
+        assert masked.exit_code == 0, masked.stderr
+        assert not map_path.samefile(output_path)
+
+    before = map_path.read_bytes()
+    mapping = json.loads(before)["mapping"]
+    assert list(mapping.values()) == [EMAIL]
+    token = next(iter(mapping))
+    if not aliases:
+        assert output_path.read_text(encoding="utf-8") == token
+    restored = runner.invoke(cli, ["unmask", "--map", str(map_path), token])
+    assert restored.exit_code == 0, restored.stderr
+    assert restored.stdout.strip() == EMAIL
+    assert map_path.read_bytes() == before
+
+
 @pytest.mark.parametrize("command", ["mask", "unmask"])
 def test_map_output_alias_is_rejected_before_loading_map(
     runner: CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, command: str

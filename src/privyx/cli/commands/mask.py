@@ -141,6 +141,8 @@ def mask(
         if target is not None:
             data = json.dumps(masked.session.to_dict(), ensure_ascii=False, indent=2) + "\n"
             replace_file(target, data.encode("utf-8"), 0o600, single_link=True)
+            # Creating the map can make another filename resolve to the same file.
+            _validate_map_output(str(target), output_path)
         click.echo(f"session: {masked.session.session_id}", err=True)
         _write_output(masked.text, output_path)
     except (PrivyxError, *_EXPECTED) as exc:
