@@ -34,6 +34,7 @@ from privyx.operators._pseudonym import PseudonymOperator
 from privyx.policies import DefaultPolicy
 from privyx.providers import GenericProvider
 from privyx.proxy import Pipeline
+from privyx.streaming import SSEDecoder
 from privyx.testing import audit_to, opened
 from privyx.vaults import MemoryVault
 
@@ -143,6 +144,55 @@ async def test_upstream_receives_pseudonym_not_pii() -> None:
     sent = capture[0].content.decode()
     assert EMAIL not in sent
     assert "<PRIVYX_" in sent
+
+
+@pytest.mark.parametrize("chunk_size", [1, 4096])
+@pytest.mark.parametrize("split", [1, 6, -1])
+async def test_openai_stream_restores_interleaved_choices(chunk_size: int, split: int) -> None:
+    def upstream(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        token = body["messages"][-1]["content"]
+        assert body["n"] == 2 and token != EMAIL
+        assert EMAIL not in request.content.decode()
+
+        def choice(index: int, text: str, finish: str | None = None) -> dict[str, Any]:
+            return {"index": index, "delta": {"content": text}, "finish_reason": finish}
+
+        batches = [
+            [choice(0, token[:split]), choice(1, "choice ")],
+            [choice(1, "one", "stop")],
+            [choice(0, token[split:], "stop")],
+        ]
+        data = "".join(f"data: {json.dumps({'choices': batch})}\n\n" for batch in batches)
+        wire = (data + "data: [DONE]\n\n").encode()
+
+        async def chunks() -> AsyncIterator[bytes]:
+            for i in range(0, len(wire), chunk_size):
+                yield wire[i : i + chunk_size]
+
+        return httpx.Response(200, content=chunks(), headers={"content-type": "text/event-stream"})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(upstream)) as client:
+        proxy = Pipeline(_engine(), origin="https://up.test", client=client)
+        response = await _post_json(
+            proxy,
+            "/v1/chat/completions",
+            {"stream": True, "n": 2, "messages": [{"role": "user", "content": EMAIL}]},
+        )
+        assert response.status_code == 200 and response.stream is not None
+        events = SSEDecoder().feed("".join([part async for part in response.stream]))
+    assert events[-1].data == "[DONE]"
+    text = ["", ""]
+    finished: list[int] = []
+    for event in events[:-1]:
+        for choice in json.loads(event.data)["choices"]:
+            index = choice["index"]
+            assert index not in finished
+            text[index] += choice["delta"].get("content", "")
+            if choice.get("finish_reason"):
+                finished.append(index)
+    assert text == [EMAIL, "choice one"]
+    assert finished == [1, 0]
 
 
 async def test_openai_stream_round_trip_done_last() -> None:

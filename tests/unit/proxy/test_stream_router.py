@@ -171,6 +171,129 @@ def test_openai_tool_calls_buffered_and_restored_before_done() -> None:
     assert out.endswith("data: [DONE]\n\n")
 
 
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize("legacy", [False, True], ids=["tool_calls", "function_call"])
+def test_interleaved_openai_tools_with_the_same_index_are_separate(
+    legacy: bool, reverse: bool
+) -> None:
+    router = _router(OpenAIStreamAdapter(), {TOKEN: ORIG})
+
+    def part(choice: int, args: str, name: str = "") -> dict[str, Any]:
+        function = {"name": name, "arguments": args}
+        delta = (
+            {"function_call": function}
+            if legacy
+            else {"tool_calls": [{"index": 0, "id": f"call-{choice}", "function": function}]}
+        )
+        return {"index": choice, "delta": delta}
+
+    def finish(choice: int) -> dict[str, Any]:
+        return {
+            "index": choice,
+            "delta": {},
+            "finish_reason": "function_call" if legacy else "tool_calls",
+        }
+
+    args = json.dumps({"to": TOKEN})
+    batches = [
+        [part(0, args[:8], "send"), part(1, '{"v":', "count")],
+        [part(1, "2}")],
+        [finish(1), part(0, args[8:])],
+        [finish(0)],
+    ]
+    if reverse:
+        batches = [list(reversed(batch)) for batch in batches]
+    wire = "".join(_openai_frame({"choices": batch}) for batch in batches) + "data: [DONE]\n\n"
+    out = _run(router, wire)
+    assert out.endswith("data: [DONE]\n\n")
+    calls = []
+    for event in _events(out):
+        for choice in event["choices"]:
+            delta = choice["delta"]
+            if choice.get("finish_reason"):
+                calls.append((choice["index"], "finish"))
+                continue
+            if legacy:
+                fn = delta["function_call"]
+            else:
+                tool = delta["tool_calls"][0]
+                assert tool["index"] == 0 and tool["id"] == f"call-{choice['index']}"
+                fn = tool["function"]
+            calls.append((choice["index"], fn["name"], json.loads(fn["arguments"])))
+    assert calls == [
+        (1, "count", {"v": 2}),
+        (1, "finish"),
+        (0, "send", {"to": ORIG}),
+        (0, "finish"),
+    ]
+
+
+@pytest.mark.parametrize("complete", [True, False], ids=["complete", "held-tail"])
+def test_choice_metadata_is_forwarded_once_even_when_its_text_is_held(complete: bool) -> None:
+    router = _router(OpenAIStreamAdapter(), {TOKEN: ORIG})
+    logprobs = {"content": [{"token": "fragment", "logprob": -0.25, "bytes": [102]}]}
+    first = _openai_frame(
+        {
+            "choices": [
+                {"index": 0, "delta": {"content": "other"}},
+                {"index": 1, "delta": {"content": TOKEN[:7]}, "logprobs": logprobs},
+            ]
+        }
+    )
+    immediate = "".join(router.feed(first))
+    assert _events(immediate)[0]["choices"] == [
+        {"index": 0, "delta": {"content": "other"}},
+        {"index": 1, "delta": {}, "logprobs": logprobs},
+    ]
+    second = (
+        _openai_frame(
+            {
+                "choices": [
+                    {"index": 1, "delta": {"content": TOKEN[7:]}, "finish_reason": "stop"},
+                    {"index": 0, "delta": {}, "finish_reason": "stop"},
+                ]
+            }
+        )
+        if complete
+        else ""
+    )
+    out = immediate + _run(router, second + "data: [DONE]\n\n")
+    choices = [c for ev in _events(out) for c in ev["choices"]]
+    assert [c["logprobs"] for c in choices if c.get("logprobs") is not None] == [logprobs]
+    assert "".join(c["delta"].get("content", "") for c in choices if c["index"] == 0) == "other"
+    assert "".join(c["delta"].get("content", "") for c in choices if c["index"] == 1) == (
+        ORIG if complete else TOKEN[:7]
+    )
+    assert out.endswith("data: [DONE]\n\n")
+
+
+def test_held_fields_flush_only_their_choice_and_never_repeat_usage() -> None:
+    router = _router(OpenAIStreamAdapter(), {TOKEN: ORIG})
+    frame = _openai_frame(
+        {
+            "id": "completion",
+            "choices": [
+                {"index": 2, "delta": {"content": TOKEN[:6], "reasoning": TOKEN[:7]}},
+                {"index": 4, "delta": {"content": "other"}},
+            ],
+            "usage": {"completion_tokens": 9},
+        }
+    )
+    immediate = "".join(router.feed(frame))
+    assert _events(immediate)[0]["choices"] == [{"index": 4, "delta": {"content": "other"}}]
+    out = immediate + _run(router, "data: [DONE]\n\n")
+    events = _events(out)
+    assert sum(bool(event.get("usage")) for event in events) == 1
+    assert [c for e in events for c in e["choices"] if c["index"] == 4] == [
+        {"index": 4, "delta": {"content": "other"}}
+    ]
+    assert [c["delta"] for e in events for c in e["choices"] if c["index"] == 2] == [
+        {"content": TOKEN[:6]},
+        {"reasoning": TOKEN[:7]},
+    ]
+    assert out.endswith("data: [DONE]\n\n")
+
+
 def test_openai_truncated_tool_call_is_dropped() -> None:
     adapter = OpenAIStreamAdapter()
     router = _router(adapter, {})

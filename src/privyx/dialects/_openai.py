@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import copy
 import json
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
@@ -86,11 +85,10 @@ class OpenAIStream(StreamRouter):
         make_processor: Callable[[], StreamDeanonymizer] | None = None,
     ) -> None:
         super().__init__(codec, resolve, make_processor)
-        # Delta text field -> its deanonymizer and latest chunk (template).
-        self._oa_fields: dict[str, StreamDeanonymizer] = {}
-        self._oa_templates: dict[str, dict[str, Any]] = {}
-        # Tool-call index -> {"id", "name", "args"} (pseudonym space).
-        self._oa_tools: dict[int, dict[str, str]] = {}
+        # Both text and tool indices are scoped to one completion choice.
+        self._oa_fields: dict[tuple[int, str], StreamDeanonymizer] = {}
+        self._oa_templates: dict[tuple[int, str], dict[str, Any]] = {}
+        self._oa_tools: dict[int, dict[int, dict[str, str]]] = {}
 
     def _event(self, event: SSEEvent) -> list[str]:
         payload = loads(event.data)
@@ -100,98 +98,114 @@ class OpenAIStream(StreamRouter):
 
     def _flush_text_tail(self) -> list[str]:
         frames = super()._flush_text_tail()
-        for field, processor in self._oa_fields.items():
-            tail = processor.flush()
-            if tail:
-                frames.append(self._openai_field_frame(field, tail))
+        return frames + self._flush_fields()
+
+    def _flush_fields(self, choice_index: int | None = None) -> list[str]:
+        frames = []
+        for key in list(self._oa_fields):
+            if choice_index is None or key[0] == choice_index:
+                tail = self._oa_fields.pop(key).flush()
+                template = self._oa_templates.pop(key)
+                if tail:
+                    frames.append(self._openai_field_frame(template, key[1], tail))
         return frames
 
     def _flush_held(self) -> list[str]:
-        return self._flush_openai_tools()
+        return [
+            frame for index in list(self._oa_tools) for frame in self._flush_openai_tools(index)
+        ]
 
     def _json(self, event: SSEEvent, payload: dict[str, Any]) -> list[str]:
         choices = payload.get("choices")
-        if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
-            return self._passthrough(event)
-        choice = choices[0]
-        delta = choice.get("delta")
-        delta = delta if isinstance(delta, dict) else {}
-        finishing = bool(choice.get("finish_reason"))
+        if not isinstance(choices, list) or not choices:
+            # Usage and other envelopes do not terminate a choice.
+            return self._passthrough(event, drain=False)
 
-        tool_calls = delta.get("tool_calls")
-        function_call = delta.get("function_call")
-        if isinstance(tool_calls, list) or isinstance(function_call, dict):
-            if isinstance(tool_calls, list):
-                self._accumulate_openai_tools(tool_calls)
-            if isinstance(function_call, dict):
-                self._accumulate_openai_tools([{"index": _LEGACY_CALL, "function": function_call}])
-            if finishing:
-                return self._flush_openai_tools() + [self._openai_finish_frame(payload)]
-            return []  # still accumulating — suppress the partial
-
-        if finishing and self._oa_tools:
-            # Tools closed by a separate finish chunk carrying no tool_calls.
-            return self._flush_openai_tools() + self._passthrough(event)
-
-        is_legacy = any(isinstance(c, dict) and "text" in c and "delta" not in c for c in choices)
-        if is_legacy:
-            new_choices = []
-            has_output = False
-            for c in choices:
-                if not isinstance(c, dict) or "text" not in c:
-                    new_choices.append(c)
-                    continue
-                c_idx = c.get("index", 0)
-                field_key = f"text_{c_idx}"
-                processor = self._oa_fields.get(field_key)
-                if processor is None:
-                    processor = self._oa_fields[field_key] = self._make_processor()
-                self._oa_templates[field_key] = payload
-                c_finishing = bool(c.get("finish_reason"))
-                text_val = c.get("text", "")
-                text = processor.feed(text_val) + (processor.flush() if c_finishing else "")
-                new_c = copy.deepcopy(c)
-                new_c["text"] = text
-                if text or c_finishing:
-                    has_output = True
-                new_choices.append(new_c)
-            if has_output:
-                new = copy.deepcopy(payload)
-                new["choices"] = new_choices
-                return [reframe(event, new)]
-            return []
-
-        fields = [f for f in _OA_TEXT_FIELDS if isinstance(delta.get(f), str) and delta[f]]
-        if not fields:
-            return self._passthrough(event)  # role-only / usage / finish
-
-        # The rest of the chunk (e.g. OpenRouter ``reasoning_details``) carries
-        # complete strings: restore them whole, then splice in the text fields.
+        # Restore complete metadata once. Streamed fields below instead use their own
+        # processor, which can see fragments from earlier events for this choice.
         new = walk_sync(payload, self._restore_full)
-        out_delta = new["choices"][0]["delta"]
-        for field in fields:
-            processor = self._oa_fields.get(field)
-            if processor is None:
-                processor = self._oa_fields[field] = self._make_processor()
-            self._oa_templates[field] = payload
-            # A finishing chunk closes the field: nothing may follow it.
-            text = processor.feed(delta[field]) + (processor.flush() if finishing else "")
-            if text:
-                out_delta[field] = text
+        outputs = []
+        has_output = False
+        frames: list[str] = []
+        for choice, restored in zip(choices, new["choices"], strict=True):
+            if not isinstance(choice, dict):
+                outputs.append(restored)
+                has_output = True
+                continue
+            index = choice.get("index", 0)
+            if not isinstance(index, int):
+                index = 0
+            finishing = bool(choice.get("finish_reason"))
+            # A choice can carry logprobs even while all its text is held back.
+            metadata = any(
+                value is not None
+                for key, value in restored.items()
+                if key not in {"index", "delta", "text", "finish_reason"}
+            )
+            delta = choice.get("delta")
+            if "text" in choice and "delta" not in choice and isinstance(choice["text"], str):
+                restored["text"] = self._feed_field(index, "text", choice["text"], new, restored)
+                if finishing:
+                    restored["text"] += self._oa_fields[index, "text"].flush()
+                outputs.append(restored)
+                has_output = has_output or bool(restored["text"]) or finishing or metadata
+            elif isinstance(delta, dict):
+                out_delta = restored["delta"]
+                calls = delta.get("tool_calls")
+                function = delta.get("function_call")
+                if isinstance(calls, list):
+                    self._accumulate_openai_tools(index, calls)
+                    del out_delta["tool_calls"]
+                if isinstance(function, dict):
+                    self._accumulate_openai_tools(
+                        index, [{"index": _LEGACY_CALL, "function": function}]
+                    )
+                    del out_delta["function_call"]
+                for field in _OA_TEXT_FIELDS:
+                    value = delta.get(field)
+                    if not isinstance(value, str) or not value:
+                        continue
+                    text = self._feed_field(index, field, value, new, restored)
+                    if finishing:
+                        text += self._oa_fields[index, field].flush()
+                    if text:
+                        out_delta[field] = text
+                    else:
+                        del out_delta[field]
+                if out_delta or not delta or finishing or metadata:
+                    outputs.append(restored)
+                    has_output = True
             else:
-                del out_delta[field]
-        if not out_delta and not finishing:
-            return []  # everything held back
-        return [reframe(event, new)]
+                outputs.append(restored)
+                has_output = True
+            if finishing:
+                frames.extend(self._flush_fields(index))
+                frames.extend(self._flush_openai_tools(index))
 
-    def _accumulate_openai_tools(self, tool_calls: list[Any]) -> None:
+        if has_output or payload.get("usage") is not None:
+            new["choices"] = outputs
+            frames.append(event.to_str() if new == payload else reframe(event, new))
+        return frames
+
+    def _feed_field(
+        self, index: int, field: str, text: str, payload: dict[str, Any], choice: dict[str, Any]
+    ) -> str:
+        key = index, field
+        if key not in self._oa_fields:
+            self._oa_fields[key] = self._make_processor()
+        # A flushed tail belongs only to this choice, never replay its siblings or usage.
+        self._oa_templates[key] = {**payload, "choices": [choice]}
+        return self._oa_fields[key].feed(text)
+
+    def _accumulate_openai_tools(self, choice: int, tool_calls: list[Any]) -> None:
+        slots = self._oa_tools.setdefault(choice, {})
         for call in tool_calls:
             if not isinstance(call, dict):
                 continue
             index = call.get("index", 0)
             if not isinstance(index, int):
                 index = 0
-            slot = self._oa_tools.setdefault(index, {"id": "", "name": "", "args": ""})
+            slot = slots.setdefault(index, {"id": "", "name": "", "args": ""})
             if isinstance(call.get("id"), str):
                 slot["id"] = call["id"]
             function = call.get("function")
@@ -201,7 +215,7 @@ class OpenAIStream(StreamRouter):
                 if isinstance(function.get("arguments"), str):
                     slot["args"] += function["arguments"]
 
-    def _flush_openai_tools(self) -> list[str]:
+    def _flush_openai_tools(self, choice: int) -> list[str]:
         """Emit complete, valid-JSON tool calls; drop truncated ones.
 
         Forwarding a truncated tool call makes clients refuse it ("truncated
@@ -209,47 +223,39 @@ class OpenAIStream(StreamRouter):
         sees ``finish_reason`` and retries.
         """
         frames: list[str] = []
-        for index in sorted(self._oa_tools):
-            args = self._oa_tools[index]["args"]
+        slots = self._oa_tools.pop(choice, {})
+        for index, slot in sorted(slots.items()):
+            args = slot["args"]
             if not args:
                 continue
             restored = self._restore_arguments(args)
             if not is_valid_json(restored):
                 continue
-            slot = self._oa_tools[index]
-            frames.append(self._openai_tool_frame(index, slot["id"], slot["name"], restored))
-        self._oa_tools = {}
+            frames.append(
+                self._openai_tool_frame(choice, index, slot["id"], slot["name"], restored)
+            )
         return frames
 
-    def _openai_field_frame(self, field: str, text: str) -> str:
-        """``text`` as the only delta field of ``field``'s latest chunk."""
-        new = copy.deepcopy(self._oa_templates[field])
-        if field.startswith("text_"):
-            choice_idx = int(field.split("_", 1)[1])
-            target_choice: dict[str, Any] | None = None
-            for c in new.get("choices", []):
-                if isinstance(c, dict) and c.get("index") == choice_idx:
-                    target_choice = copy.deepcopy(c)
-                    break
-            if target_choice is None:
-                target_choice = {"index": choice_idx}
-            target_choice["text"] = text
-            new["choices"] = [target_choice]
+    @staticmethod
+    def _openai_field_frame(template: dict[str, Any], field: str, text: str) -> str:
+        new = dict(template)
+        new.pop("usage", None)
+        # Nonempty choice metadata was forwarded with its original event.
+        # Keep the index and null-valued shape fields, not the logprobs again.
+        choice = {
+            key: value
+            for key, value in template["choices"][0].items()
+            if key == "index" or value is None
+        }
+        if field == "text":  # legacy Completions
+            choice["text"] = text
         else:
-            new["choices"][0]["delta"] = {field: text}
+            choice["delta"] = {field: text}
+        new["choices"] = [choice]
         return SSEEvent(data=dumps(new)).to_str()
 
     @staticmethod
-    def _openai_finish_frame(payload: dict[str, Any]) -> str:
-        """The finish chunk with its ``delta`` emptied of buffered tool_calls."""
-        new = copy.deepcopy(payload)
-        choices = new.get("choices")
-        if isinstance(choices, list) and choices and isinstance(choices[0], dict):
-            choices[0]["delta"] = {}
-        return SSEEvent(data=json.dumps(new, separators=(",", ":"))).to_str()
-
-    @staticmethod
-    def _openai_tool_frame(index: int, call_id: str, name: str, arguments: str) -> str:
+    def _openai_tool_frame(choice: int, index: int, call_id: str, name: str, arguments: str) -> str:
         function = {"name": name, "arguments": arguments}
         delta: dict[str, Any] = (
             {"function_call": function}
@@ -260,5 +266,8 @@ class OpenAIStream(StreamRouter):
                 ]
             }
         )
-        payload = {"object": "chat.completion.chunk", "choices": [{"index": 0, "delta": delta}]}
+        payload = {
+            "object": "chat.completion.chunk",
+            "choices": [{"index": choice, "delta": delta}],
+        }
         return SSEEvent(data=json.dumps(payload, separators=(",", ":"))).to_str()

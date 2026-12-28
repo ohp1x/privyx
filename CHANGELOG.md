@@ -14,6 +14,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Fixed
 
 - **CLI:** keep the previous `--map` file usable if saving an updated mapping fails; refuse updates to hard-linked maps to prevent their mappings from diverging
+- **Proxy:** restore streamed Chat Completions text and tool calls separately for each choice
 
 ## [0.4.12] - 2026-12-23
 
