@@ -11,7 +11,6 @@ from __future__ import annotations
 import contextlib
 import os
 import stat
-import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
@@ -19,6 +18,7 @@ from typing import TYPE_CHECKING, Any, Literal
 import yaml  # type: ignore[import-untyped]
 
 from privyx.core import ConfigError
+from privyx.security.files import replace_file
 from privyx.security.keys import make_private_dir
 
 if TYPE_CHECKING:
@@ -408,7 +408,7 @@ class Config:
             if content:
                 header = _HEADER if managed else _MARK + ".\n"
                 data = (header + _dump(content)).encode("utf-8")
-                _replace(real, data, 0o600 if managed else mode)
+                replace_file(real, data, 0o600 if managed else mode)
             else:
                 real.unlink(missing_ok=True)
             vouch()
@@ -423,7 +423,7 @@ class Config:
             if before is None:
                 real.unlink(missing_ok=True)
             else:
-                _replace(real, before, mode)
+                replace_file(real, before, mode)
             if backup is not None:
                 backup.unlink(missing_ok=True)
             vouch()
@@ -585,20 +585,6 @@ def _covering(target: Path) -> list[Path]:
         if real in {file.resolve(), *(p.resolve() for p in included)}:
             found.append(file)
     return found
-
-
-def _replace(path: Path, data: bytes, mode: int) -> None:
-    """Write ``path`` whole or not at all, with ``mode``."""
-    descriptor, name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
-    try:
-        with os.fdopen(descriptor, "wb") as file:
-            file.write(data)
-        os.chmod(name, mode)
-        os.replace(name, path)
-    except BaseException:
-        with contextlib.suppress(OSError):
-            os.unlink(name)
-        raise
 
 
 def _keep(path: Path, data: bytes, mode: int) -> Path:
