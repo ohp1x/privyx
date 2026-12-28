@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import stat
+import tempfile
+import zipfile
+from contextlib import contextmanager
 from pathlib import Path
 
 import httpx
@@ -120,8 +124,6 @@ def test_export_and_watch_keep_only_the_session_asked_for(tmp_path: Path) -> Non
     )
     watched = runner.invoke(cli, ["-c", str(config), "audit", "watch", "ses_a", "--no-follow"])
 
-    import zipfile
-
     with zipfile.ZipFile(out) as archive:
         transcript = archive.read("transcript.jsonl").decode()
     assert "ses_a" in transcript and "ses_A" not in transcript
@@ -159,8 +161,6 @@ async def test_audit_watch_shows_what_masking_changed(tmp_path: Path) -> None:
 def test_forensic_export_keeps_events_with_invalid_counts(
     tmp_path: Path, reverse: bool, malformed: dict[str, object]
 ) -> None:
-    import zipfile
-
     rows = [
         {"event": "session.transform", "session_id": "ses_a", "ts": 1, **malformed},
         {
@@ -201,8 +201,6 @@ def test_forensic_export_keeps_events_with_invalid_counts(
 def test_forensic_export_keeps_only_the_masked_side(tmp_path: Path) -> None:
     import asyncio
     import io
-    import zipfile
-
 
     log = io.StringIO()
     proxy = _proxy(Tap(tmp_path / "tap"))
@@ -249,3 +247,293 @@ def test_forensic_export_keeps_only_the_masked_side(tmp_path: Path) -> None:
     assert missing.exit_code == 1 and "Nothing recorded" in missing.output
     no_flag = runner.invoke(cli, ["-c", str(config), "session", "export", "ses_tap"])
     assert no_flag.exit_code == 2
+
+
+@pytest.fixture
+def forensic_case(tmp_path: Path) -> tuple[list[str], Path, dict[Path, bytes]]:
+    """A fixed, synthetic audit and tap, separate from the destination directory."""
+    audit = tmp_path / "audit.log"
+    taps = tmp_path / "tap"
+    taps.mkdir()
+    tap = tap_file(taps, "ses_demo")
+    rows = [
+        {
+            "event": "session.transform",
+            "session_id": "ses_demo",
+            "ts": 1,
+            "entity_counts": {"EMAIL": 2},
+        },
+        {
+            "event": "proxy.response",
+            "session_id": "ses_demo",
+            "ts": 2,
+            "usage": {"input": 3, "output": 4},
+        },
+        {"event": "proxy.response", "session_id": "ses_other", "ts": 9},
+    ]
+    transcript = [
+        {
+            "session_id": "ses_demo",
+            "stage": "request",
+            "ts": 1,
+            "before": {"text": EMAIL},
+            "after": {"text": "<PRIVYX_EMAIL_1>"},
+        },
+        {
+            "session_id": "ses_demo",
+            "stage": "response",
+            "ts": 2,
+            "upstream": {"text": "<PRIVYX_EMAIL_1>"},
+            "restored": {"text": EMAIL},
+        },
+        {"session_id": "ses_other", "stage": "request", "ts": 9, "after": "other"},
+    ]
+    evidence = {
+        audit: "".join(json.dumps(row) + "\n" for row in rows).encode(),
+        tap: "".join(json.dumps(row) + "\n" for row in transcript).encode(),
+    }
+    for path, content in evidence.items():
+        path.write_bytes(content)
+    config = tmp_path / "c.yaml"
+    config.write_text(
+        f"features:\n  audit:\n    path: {audit}\n  tracing: false\n"
+        f"anchor: {{secret: ''}}\nproxy:\n  tap_dir: {taps}\n",
+        encoding="utf-8",
+    )
+    destination = tmp_path / "exports"
+    destination.mkdir()
+    out = destination / "case.zip"
+    args = ["-c", str(config), "session", "export", "ses_demo", "--forensic", "-o", str(out)]
+    return args, out, evidence
+
+
+def _assert_complete_forensic_zip(path: Path) -> None:
+    with zipfile.ZipFile(path) as archive:
+        assert archive.testzip() is None
+        assert set(archive.namelist()) == {"summary.json", "events.jsonl", "transcript.jsonl"}
+        summary = json.loads(archive.read("summary.json"))
+        events = [json.loads(line) for line in archive.read("events.jsonl").splitlines()]
+        transcript = [json.loads(line) for line in archive.read("transcript.jsonl").splitlines()]
+    assert [event["event"] for event in events] == ["session.transform", "proxy.response"]
+    assert all(row["session_id"] == "ses_demo" for row in events + transcript)
+    assert summary["entities_masked"] == {"EMAIL": 2}
+    assert summary["tokens"] == {"input": 3, "output": 4}
+    assert (summary["first_ts"], summary["last_ts"]) == (1, 2)
+    assert [row["stage"] for row in transcript] == ["request", "response"]
+    assert transcript[0]["after"] == transcript[1]["upstream"] == {"text": "<PRIVYX_EMAIL_1>"}
+    assert all({"before", "restored"}.isdisjoint(row) for row in transcript)
+    assert EMAIL not in json.dumps(transcript)
+    if os.name == "posix":
+        assert stat.S_IMODE(path.stat().st_mode) == 0o600
+
+
+def _assert_evidence_unchanged(evidence: dict[Path, bytes]) -> None:
+    assert all(path.read_bytes() == content for path, content in evidence.items())
+
+
+@pytest.mark.parametrize(
+    "phase",
+    ["create", "file-open", "zip-open", "write", "zip-close", "file-close", "fd-close", "publish"],
+)
+def test_forensic_export_failure_is_retryable(
+    forensic_case: tuple[list[str], Path, dict[Path, bytes]],
+    monkeypatch: pytest.MonkeyPatch,
+    phase: str,
+) -> None:
+    args, out, evidence = forensic_case
+    runner = CliRunner()
+    writestr = zipfile.ZipFile.writestr
+    fdopen = os.fdopen
+    close = os.close
+    mkstemp = tempfile.mkstemp
+    staged: set[int] = set()
+    observed: list[tuple[bool, int]] = []
+    failure = OSError(errno.EIO, "simulated archive I/O failure")
+    if phase == "write":
+        failure = OSError(errno.ENOSPC, "simulated disk full")
+    elif phase == "publish":
+        failure = OSError(errno.EOPNOTSUPP, "hard links unsupported")
+    elif phase == "create":
+        failure = OSError(errno.EACCES, "simulated permission denied")
+
+    def observe(fd: int) -> None:
+        observed.append((out.exists(), stat.S_IMODE(os.fstat(fd).st_mode)))
+
+    def fail_writestr(archive, name, data, *args, **kwargs):
+        if name == "events.jsonl":
+            observe(archive.fp.fileno())
+            raise failure
+        return writestr(archive, name, data, *args, **kwargs)
+
+    def fail_zip_open(file, *args, **kwargs):
+        observe(file.fileno())
+        raise failure
+
+    def fail_zip_close(archive):
+        observe(archive.fp.fileno())
+        raise failure
+
+    def fail_file_close(fd, mode="r", *args, **kwargs):
+        file = fdopen(fd, mode, *args, **kwargs)
+        if mode != "wb":
+            return file
+
+        @contextmanager
+        def closing():
+            with file:
+                observe(fd)
+                yield file
+            raise failure
+
+        return closing()
+
+    def capture_descriptor(*args, **kwargs):
+        fd, name = mkstemp(*args, **kwargs)
+        if Path(name).parent == out.parent:
+            staged.add(fd)
+        return fd, name
+
+    def fail_file_open(fd, mode="r", *args, **kwargs):
+        if fd in staged:
+            observe(fd)
+            raise failure
+        return fdopen(fd, mode, *args, **kwargs)
+
+    def fail_fd_close(fd):
+        if fd in staged:
+            staged.remove(fd)
+            observe(fd)
+            close(fd)
+            if phase == "fd-close":
+                raise failure
+        else:
+            close(fd)
+
+    def fail_create(*args, **kwargs):
+        raise failure
+
+    def fail_publish(source, destination, *args, **kwargs):
+        assert Path(source).parent == out.parent and Path(destination) == out
+        _assert_complete_forensic_zip(Path(source))
+        observed.append((out.exists(), stat.S_IMODE(Path(source).stat().st_mode)))
+        raise failure
+
+    with monkeypatch.context() as patch:
+        if phase == "create":
+            patch.setattr(tempfile, "mkstemp", fail_create)
+        elif phase == "file-open":
+            patch.setattr(tempfile, "mkstemp", capture_descriptor)
+            patch.setattr(os, "fdopen", fail_file_open)
+            patch.setattr(os, "close", fail_fd_close)
+        elif phase == "zip-open":
+            patch.setattr(zipfile, "ZipFile", fail_zip_open)
+        elif phase == "write":
+            patch.setattr(zipfile.ZipFile, "writestr", fail_writestr)
+        elif phase == "zip-close":
+            patch.setattr(zipfile.ZipFile, "_write_end_record", fail_zip_close)
+        elif phase == "file-close":
+            patch.setattr(os, "fdopen", fail_file_close)
+        elif phase == "fd-close":
+            patch.setattr(tempfile, "mkstemp", capture_descriptor)
+            patch.setattr(os, "close", fail_fd_close)
+        else:
+            patch.setattr(os, "link", fail_publish)
+        failed = runner.invoke(cli, args)
+
+    assert failed.exit_code == 1
+    assert not staged
+    assert "cannot write" in failed.stderr and failure.strerror in failed.stderr
+    assert "Traceback" not in failed.output
+    assert not out.exists()
+    assert list(out.parent.iterdir()) == []
+    if phase != "create":
+        assert observed and all(not published for published, _ in observed)
+        if os.name == "posix":
+            assert all(mode == 0o600 for _, mode in observed)
+    _assert_evidence_unchanged(evidence)
+
+    retried = runner.invoke(cli, args)
+    assert retried.exit_code == 0, retried.output
+    _assert_complete_forensic_zip(out)
+    assert list(out.parent.iterdir()) == [out]
+    _assert_evidence_unchanged(evidence)
+
+
+@pytest.mark.parametrize("concurrent", [False, True], ids=["existing", "concurrent"])
+def test_forensic_export_does_not_replace_evidence(
+    forensic_case: tuple[list[str], Path, dict[Path, bytes]],
+    monkeypatch: pytest.MonkeyPatch,
+    concurrent: bool,
+) -> None:
+    args, out, evidence = forensic_case
+    previous = b"another export"
+    link = os.link
+
+    def publish_after_another_writer(source, destination, *args, **kwargs):
+        assert Path(destination) == out and Path(source).parent == out.parent
+        _assert_complete_forensic_zip(Path(source))
+        with out.open("xb") as file:
+            file.write(previous)
+        return link(source, destination, *args, **kwargs)
+
+    if concurrent:
+        monkeypatch.setattr(os, "link", publish_after_another_writer)
+    else:
+        out.write_bytes(previous)
+    result = CliRunner().invoke(cli, args)
+    assert result.exit_code == 1
+    assert "cannot write" in result.stderr
+    assert "Traceback" not in result.output
+    assert out.read_bytes() == previous
+    assert list(out.parent.iterdir()) == [out]
+    _assert_evidence_unchanged(evidence)
+
+
+@pytest.mark.parametrize("write_fails", [True, False], ids=["failed-write", "published"])
+def test_forensic_export_reports_failed_temporary_cleanup(
+    forensic_case: tuple[list[str], Path, dict[Path, bytes]],
+    monkeypatch: pytest.MonkeyPatch,
+    write_fails: bool,
+) -> None:
+    args, out, evidence = forensic_case
+    unlink = os.unlink
+    writestr = zipfile.ZipFile.writestr
+    remaining: list[Path] = []
+
+    def fail_cleanup(path, *args, **kwargs):
+        temporary = Path(path)
+        if temporary.parent == out.parent and temporary.name.startswith(".privyx-"):
+            remaining.append(temporary)
+            raise OSError(errno.EACCES, "simulated cleanup failure")
+        return unlink(path, *args, **kwargs)
+
+    def fail_write(archive, name, data, *args, **kwargs):
+        if name == "events.jsonl":
+            raise OSError(errno.ENOSPC, "simulated disk full")
+        return writestr(archive, name, data, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "unlink", fail_cleanup)
+        if write_fails:
+            patch.setattr(zipfile.ZipFile, "writestr", fail_write)
+        result = CliRunner().invoke(cli, args)
+
+    try:
+        assert result.exit_code == 1
+        assert "cannot remove temporary archive" in result.stderr
+        assert "simulated cleanup failure" in result.stderr
+        assert len(remaining) == 1 and remaining[0].exists()
+        assert str(remaining[0]) in result.stderr
+        if os.name == "posix":
+            assert stat.S_IMODE(remaining[0].stat().st_mode) == 0o600
+        if write_fails:
+            assert not out.exists()
+            assert "simulated disk full" in result.stderr
+        else:
+            assert "archive written" in result.stderr
+            _assert_complete_forensic_zip(out)
+        assert "Traceback" not in result.output
+        _assert_evidence_unchanged(evidence)
+    finally:
+        for temporary in remaining:
+            temporary.unlink(missing_ok=True)
