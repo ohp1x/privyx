@@ -462,9 +462,12 @@ owns the Privyx engine, pipeline, and upstream HTTP client.
 uv run --extra providers python examples/async_openai.py --no-server
 ```
 
-Use `Privyx.sdk_client()` with an async SDK that accepts an HTTPX
-client. Install `privyx[providers]` for the OpenAI SDK, or use the SDK
-dependency already installed by your application.
+Use `Privyx.sdk_client()` with an async SDK that accepts an HTTP client.
+Install `privyx[providers]` for the OpenAI or Anthropic SDK, or use the SDK
+dependency already installed by your application. Pass the official SDK class:
+Privyx uses ordinary HTTPX for OpenAI and older Anthropic clients, and adapts
+its in-process transport to HTTPX2 for Anthropic clients that require it.
+`Privyx.chat_transport()` continues to yield an ordinary HTTPX transport.
 
 For OpenAI, set `PRIVYX_OPENAI_API_KEY` in the application's environment and
 select its built-in provider in `privyx.yaml`.
