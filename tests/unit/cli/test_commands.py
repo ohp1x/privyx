@@ -3455,6 +3455,419 @@ def test_mask_unmask_round_trips_through_a_map_file(runner: CliRunner, tmp_path:
     assert back.stdout.strip() == f"mail {EMAIL}"
 
 
+@pytest.mark.parametrize("command", ["mask", "unmask"])
+@pytest.mark.parametrize(
+    "alias",
+    [
+        "same",
+        "relative",
+        "relative-map",
+        "symlink-output",
+        "symlink-map",
+        "parent-output",
+        "parent-map",
+        "hardlink",
+    ],
+)
+def test_mask_map_output_alias_is_rejected(
+    runner: CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, command: str, alias: str
+) -> None:
+    directory = tmp_path / "real"
+    directory.mkdir()
+    target = directory / "map.json"
+    first = runner.invoke(cli, ["mask", "--map", str(target), EMAIL])
+    assert first.exit_code == 0, first.stderr
+    before = target.read_bytes()
+    map_path = output_path = target
+    if alias in {"relative", "relative-map"}:
+        monkeypatch.chdir(tmp_path)
+        relative = Path("real") / ".." / "real" / target.name
+        if alias == "relative-map":
+            map_path = relative
+        else:
+            output_path = relative
+    elif alias in {"symlink-output", "symlink-map", "hardlink"}:
+        link = tmp_path / "alias.json"
+        if alias == "hardlink":
+            os.link(target, link)
+        else:
+            link.symlink_to(target)
+        if alias == "symlink-map":
+            map_path = link
+        else:
+            output_path = link
+    elif alias in {"parent-output", "parent-map"}:
+        link = tmp_path / "alias-dir"
+        link.symlink_to(directory, target_is_directory=True)
+        if alias == "parent-map":
+            map_path = link / target.name
+        else:
+            output_path = link / target.name
+
+    def identity(path: Path) -> tuple[int, int, int]:
+        st = path.lstat()
+        return st.st_dev, st.st_ino, st.st_nlink
+
+    identities = {path: identity(path) for path in [target, map_path, output_path]}
+    entries = set(tmp_path.rglob("*"))
+    links = {path: (identity(path), path.readlink()) for path in entries if path.is_symlink()}
+    source = "bob@example.com" if command == "mask" else first.stdout.strip()
+    failed = runner.invoke(cli, [command, "--map", str(map_path), "-o", str(output_path), source])
+    assert failed.exit_code == 1
+    assert failed.stdout == ""
+    assert "--map and --output must refer to different files" in failed.stderr
+    assert target.read_bytes() == before
+    assert all(identity(path) == expected for path, expected in identities.items())
+    assert all((identity(path), path.readlink()) == expected for path, expected in links.items())
+    assert map_path.samefile(output_path)
+    assert set(tmp_path.rglob("*")) == entries
+    restored = runner.invoke(cli, ["unmask", "--map", str(map_path), first.stdout.strip()])
+    assert restored.exit_code == 0, restored.stderr
+    assert restored.stdout.strip() == EMAIL
+
+
+@pytest.mark.parametrize("command", ["mask", "unmask"])
+@pytest.mark.parametrize(
+    "alias", ["same", "relative", "dangling-output", "dangling-map", "both-dangling", "parent"]
+)
+def test_mask_map_output_alias_does_not_create_new_map(
+    runner: CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, command: str, alias: str
+) -> None:
+    directory = tmp_path / "real"
+    directory.mkdir()
+    target = directory / "map.json"
+    map_path = output_path = target
+    aliases = []
+    if alias == "relative":
+        monkeypatch.chdir(tmp_path)
+        output_path = Path("real") / ".." / "real" / target.name
+    elif alias in {"dangling-output", "dangling-map", "both-dangling"}:
+        link = tmp_path / "alias.json"
+        link.symlink_to(target)
+        aliases.append(link)
+        if alias == "dangling-map":
+            map_path = link
+        else:
+            output_path = link
+        if alias == "both-dangling":
+            other = tmp_path / "other.json"
+            other.symlink_to(link.name)
+            aliases.append(other)
+            map_path = other
+    elif alias == "parent":
+        link = tmp_path / "alias-dir"
+        link.symlink_to(directory, target_is_directory=True)
+        aliases.append(link)
+        output_path = link / target.name
+    links = {link: (link.readlink(), link.lstat().st_ino) for link in aliases}
+    entries = set(tmp_path.rglob("*"))
+
+    failed = runner.invoke(cli, [command, "--map", str(map_path), "-o", str(output_path), EMAIL])
+    assert failed.exit_code == 1
+    assert failed.stdout == ""
+    assert "--map and --output must refer to different files" in failed.stderr
+    assert not target.exists()
+    assert not map_path.exists() and not output_path.exists()
+    assert set(tmp_path.rglob("*")) == entries
+    assert all(link.is_symlink() for link in links)
+    assert all(
+        (link.readlink(), link.lstat().st_ino) == expected for link, expected in links.items()
+    )
+
+
+@pytest.mark.parametrize("command", ["mask", "unmask"])
+@pytest.mark.parametrize("parent_error", [None, errno.EIO, errno.ENOENT])
+def test_missing_map_checks_parent_identity(
+    runner: CliRunner,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    command: str,
+    parent_error: int | None,
+) -> None:
+    left, right = tmp_path / "left", tmp_path / "right"
+    left.mkdir()
+    right.mkdir()
+    left, right = left.resolve(), right.resolve()
+    map_path, output_path = left / "map.json", right / "map.json"
+    samefile = Path.samefile
+
+    def parent_identity(path: Path, other: Path) -> bool:
+        if {path, other} == {left, right}:
+            if parent_error is not None:
+                raise OSError(parent_error, "simulated parent identity error")
+            # Two mount paths can name the same directory without resolving
+            # to the same path. Neither child exists yet.
+            return True
+        return samefile(path, other)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "samefile", parent_identity)
+        failed = runner.invoke(
+            cli, [command, "--map", str(map_path), "-o", str(output_path), EMAIL]
+        )
+    assert failed.exit_code == 1
+    assert failed.stdout == ""
+    expected = (
+        "--map and --output must refer to different files"
+        if parent_error is None
+        else "simulated parent identity error"
+    )
+    assert expected in failed.stderr
+    assert list(left.iterdir()) == list(right.iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    "aliased_parents", [False, True], ids=["distinct-parents", "distinct-names"]
+)
+def test_missing_map_allows_distinct_destination(
+    runner: CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, aliased_parents: bool
+) -> None:
+    left, right = tmp_path / "left", tmp_path / "right"
+    left.mkdir()
+    right.mkdir()
+    left, right = left.resolve(), right.resolve()
+    map_path = left / "map.json"
+    output_path = right / ("output.txt" if aliased_parents else map_path.name)
+    samefile = Path.samefile
+
+    def parent_identity(path: Path, other: Path) -> bool:
+        if {path, other} == {left, right}:
+            return aliased_parents
+        return samefile(path, other)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "samefile", parent_identity)
+        flags = ["--map", str(map_path), "-o", str(output_path)]
+        masked = runner.invoke(cli, ["mask", *flags, EMAIL])
+        assert masked.exit_code == 0, masked.stderr
+        text = output_path.read_text(encoding="utf-8")
+        assert EMAIL not in text
+        before = map_path.read_bytes()
+        output_path.unlink()
+        restored = runner.invoke(cli, ["unmask", *flags, text])
+        assert restored.exit_code == 0, restored.stderr
+    assert output_path.read_text(encoding="utf-8") == EMAIL
+    assert map_path.read_bytes() == before
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX paths distinguish case in their spelling")
+def test_mask_rechecks_case_alias_after_map_save(
+    runner: CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    directory = tmp_path.resolve()
+    map_path, output_path = directory / "map.json", directory / "MAP.JSON"
+    samefile = Path.samefile
+    write_text = Path.write_text
+
+    def aliased_identity(path: Path, other: Path) -> bool:
+        if {path, other} == {map_path, output_path} and map_path.is_file():
+            # The filesystem can recognize the same file only after it exists.
+            return True
+        return samefile(path, other)
+
+    def aliased_write(path: Path, text: str, *args: Any, **kwargs: Any) -> int:
+        # Model an output open through the alternate spelling on an insensitive volume.
+        return write_text(map_path if path == output_path else path, text, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "samefile", aliased_identity)
+        patch.setattr(Path, "write_text", aliased_write)
+        failed = runner.invoke(
+            cli, ["mask", "--map", str(map_path), "-o", str(output_path), EMAIL]
+        )
+    assert failed.exit_code == 1
+    assert failed.stdout == ""
+    assert "--map and --output must refer to different files" in failed.stderr
+    assert list(directory.iterdir()) == [map_path]
+    before = map_path.read_bytes()
+    mapping = json.loads(before)["mapping"]
+    assert list(mapping.values()) == [EMAIL]
+    restored = runner.invoke(cli, ["unmask", "--map", str(map_path), next(iter(mapping))])
+    assert restored.exit_code == 0, restored.stderr
+    assert restored.stdout.strip() == EMAIL
+    assert map_path.read_bytes() == before
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX paths distinguish case in their spelling")
+def test_mask_case_variant_paths_follow_filesystem_identity(
+    runner: CliRunner, tmp_path: Path
+) -> None:
+    map_path, output_path = tmp_path / "map.json", tmp_path / "MAP.JSON"
+    map_path.touch()
+    aliases = output_path.exists()
+    map_path.unlink()
+
+    masked = runner.invoke(cli, ["mask", "--map", str(map_path), "-o", str(output_path), EMAIL])
+    if aliases:
+        assert masked.exit_code == 1
+        assert masked.stdout == ""
+        assert "--map and --output must refer to different files" in masked.stderr
+        assert set(tmp_path.iterdir()) == {map_path}
+        assert map_path.samefile(output_path)
+    else:
+        assert masked.exit_code == 0, masked.stderr
+        assert not map_path.samefile(output_path)
+
+    before = map_path.read_bytes()
+    mapping = json.loads(before)["mapping"]
+    assert list(mapping.values()) == [EMAIL]
+    token = next(iter(mapping))
+    if not aliases:
+        assert output_path.read_text(encoding="utf-8") == token
+    restored = runner.invoke(cli, ["unmask", "--map", str(map_path), token])
+    assert restored.exit_code == 0, restored.stderr
+    assert restored.stdout.strip() == EMAIL
+    assert map_path.read_bytes() == before
+
+
+@pytest.mark.parametrize("command", ["mask", "unmask"])
+def test_map_output_alias_is_rejected_before_loading_map(
+    runner: CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, command: str
+) -> None:
+    from privyx.cli.commands import mask as commands
+
+    path = tmp_path / "map.json"
+    path.write_bytes(b"not a mapping")
+
+    def unexpected(*args: Any, **kwargs: Any) -> None:
+        pytest.fail("a map/output collision must be rejected before loading a map")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(commands, "_load_map", unexpected)
+        failed = runner.invoke(cli, [command, "--map", str(path), "-o", str(path), EMAIL])
+    assert failed.exit_code == 1
+    assert failed.stdout == ""
+    assert "--map and --output must refer to different files" in failed.stderr
+    assert path.read_bytes() == b"not a mapping"
+
+
+@pytest.mark.parametrize("output", ["default-stdout", "dash-stdout", "separate", "in-place"])
+def test_map_output_distinct_round_trip(runner: CliRunner, tmp_path: Path, output: str) -> None:
+    map_path = tmp_path / "map.json"
+    source = tmp_path / "input.txt"
+    source.write_text(EMAIL, encoding="utf-8")
+    masked_file = tmp_path / "masked.txt" if output == "separate" else source
+    flags = ["--map", str(map_path)]
+    mask_flags = [*flags, "-i", str(source)]
+    if output == "dash-stdout":
+        mask_flags += ["-o", "-"]
+    elif output in {"separate", "in-place"}:
+        mask_flags += ["-o", str(masked_file)]
+    masked = runner.invoke(cli, ["mask", *mask_flags])
+    assert masked.exit_code == 0, masked.stderr
+    if output in {"separate", "in-place"}:
+        assert masked.stdout == ""
+        text = masked_file.read_text(encoding="utf-8")
+    else:
+        text = masked.stdout.strip()
+    assert EMAIL not in text
+    before = map_path.read_bytes()
+    if output in {"separate", "in-place"}:
+        restored_file = tmp_path / "restored.txt" if output == "separate" else source
+        restored = runner.invoke(
+            cli, ["unmask", *flags, "-i", str(masked_file), "-o", str(restored_file)]
+        )
+        assert restored.exit_code == 0, restored.stderr
+        assert restored.stdout == ""
+        assert restored_file.read_text(encoding="utf-8") == EMAIL
+    else:
+        if output == "dash-stdout":
+            flags += ["-o", "-"]
+        restored = runner.invoke(cli, ["unmask", *flags, text])
+        assert restored.exit_code == 0, restored.stderr
+        assert restored.stdout.strip() == EMAIL
+    assert map_path.read_bytes() == before
+
+
+def test_map_output_dash_is_stdout_even_for_a_map_named_dash(
+    runner: CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    flags = ["--map", "-", "-o", "-"]
+    masked = runner.invoke(cli, ["mask", *flags, EMAIL])
+    assert masked.exit_code == 0, masked.stderr
+    mapping = Path("-")
+    before = mapping.read_bytes()
+    restored = runner.invoke(cli, ["unmask", *flags, masked.stdout.strip()])
+    assert restored.exit_code == 0, restored.stderr
+    assert restored.stdout.strip() == EMAIL
+    assert mapping.read_bytes() == before
+
+
+def test_output_without_map_round_trips_through_session(
+    runner: CliRunner, tmp_path: Path, sqlite_config: Path
+) -> None:
+    output = tmp_path / "text.txt"
+    flags = ["-c", str(sqlite_config)]
+    mapping = ["--session", "demo"]
+    masked = runner.invoke(cli, [*flags, "mask", *mapping, "-o", str(output), EMAIL])
+    assert masked.exit_code == 0, masked.stderr
+    assert EMAIL not in output.read_text(encoding="utf-8")
+    restored = runner.invoke(
+        cli, [*flags, "unmask", *mapping, "-i", str(output), "-o", str(output)]
+    )
+    assert restored.exit_code == 0, restored.stderr
+    assert output.read_text(encoding="utf-8") == EMAIL
+
+
+@pytest.mark.parametrize("command", ["mask", "unmask"])
+def test_map_output_resolution_error_is_not_ignored(
+    runner: CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, command: str
+) -> None:
+    target = tmp_path / "map.json"
+    output = tmp_path / "output.txt"
+    first = runner.invoke(cli, ["mask", "--map", str(target), EMAIL])
+    assert first.exit_code == 0, first.stderr
+    before = target.read_bytes()
+    stat = os.stat
+
+    def broken_stat(path: Any, *args: Any, **kwargs: Any) -> os.stat_result:
+        if path == str(output):
+            raise OSError(errno.EIO, "simulated path resolution error")
+        return stat(path, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "stat", broken_stat)
+        failed = runner.invoke(
+            cli, [command, "--map", str(target), "-o", str(output), first.stdout.strip()]
+        )
+    assert failed.exit_code == 1
+    assert failed.stdout == ""
+    assert "simulated path resolution error" in failed.stderr
+    assert target.read_bytes() == before
+    assert not output.exists()
+
+
+@pytest.mark.parametrize("command", ["mask", "unmask"])
+def test_map_output_identity_error_is_not_ignored(
+    runner: CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, command: str
+) -> None:
+    map_path = tmp_path / "map.json"
+    output_path = tmp_path / "output.txt"
+    first = runner.invoke(cli, ["mask", "--map", str(map_path), EMAIL])
+    assert first.exit_code == 0, first.stderr
+    before = map_path.read_bytes()
+    output_path.write_bytes(b"unchanged")
+
+    samefile = Path.samefile
+
+    def broken_identity(path: Path, other: Path) -> bool:
+        if {path, other} == {map_path, output_path}:
+            raise OSError(errno.EIO, "simulated file identity error")
+        return samefile(path, other)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "samefile", broken_identity)
+        failed = runner.invoke(
+            cli, [command, "--map", str(map_path), "-o", str(output_path), first.stdout.strip()]
+        )
+    assert failed.exit_code == 1
+    assert failed.stdout == ""
+    assert "simulated file identity error" in failed.stderr
+    assert map_path.read_bytes() == before
+    assert output_path.read_bytes() == b"unchanged"
+
+
 def test_mask_continues_an_existing_map_instead_of_overwriting_it(
     runner: CliRunner, tmp_path: Path
 ) -> None:

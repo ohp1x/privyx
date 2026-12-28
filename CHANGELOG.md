@@ -18,6 +18,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- **CLI:** refuse mask or unmask output paths that refer to the map file, preventing accidental loss of mappings
 - **Masking:** reject lone carriage-return boundaries in CLI and MCP JSON Lines files without leaving sessions or partial output
 - **Masking:** preserve embedded Unicode separators and reject malformed record boundaries in the JSON Lines parser
 - **CLI:** read forward CA status and export without resolving unrelated secrets; keep PEM output free of diagnostics

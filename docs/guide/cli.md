@@ -467,7 +467,10 @@ cat events.jsonl | privyx mask --map map.json -f jsonl -i - -o masked.jsonl
 
 Use one map path, or symbolic links to it. `mask --map` replaces the map
 atomically and refuses to update a file with multiple hard links (to prevent
-the two mappings diverging). `unmask` can still read such a map.
+the two mappings diverging). `unmask` can still read such a map. Both commands
+refuse an output path that refers to the map, including through a link.
+If an alias is only apparent after saving a new map, `mask` keeps the map and
+writes no output.
 
 In JSON, each string of up to 256 characters is also checked together with its
 key, as the proxy does with tool arguments, so the value in

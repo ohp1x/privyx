@@ -109,6 +109,7 @@ def mask(
         _run_stream(session_id, restore=False)
         return
     try:
+        _validate_map_output(map_path, output_path)
         app = Privyx()
         fmt = app.masking.format_of(fmt, input_path)
         source = _read_input(text, use_stdin, input_path, fmt)
@@ -140,6 +141,8 @@ def mask(
         if target is not None:
             data = json.dumps(masked.session.to_dict(), ensure_ascii=False, indent=2) + "\n"
             replace_file(target, data.encode("utf-8"), 0o600, single_link=True)
+            # Creating the map can make another filename resolve to the same file.
+            _validate_map_output(str(target), output_path)
         click.echo(f"session: {masked.session.session_id}", err=True)
         _write_output(masked.text, output_path)
     except (PrivyxError, *_EXPECTED) as exc:
@@ -180,6 +183,7 @@ def unmask(
         click.echo("Error: unmask needs --map FILE or --session ID", err=True)
         sys.exit(1)
     try:
+        _validate_map_output(map_path, output_path)
         app = Privyx()
         fmt = app.masking.format_of(fmt, input_path)
         source = _read_input(text, use_stdin, input_path, fmt)
@@ -230,6 +234,23 @@ def _write_output(text: str, output_path: str | None) -> None:
         return
     # Don't double the newline when the input already ended with one.
     click.echo(text, nl=not text.endswith("\n"))
+
+
+def _validate_map_output(map_path: str | None, output_path: str | None) -> None:
+    """Reject a destination that would overwrite the map, even through an alias."""
+    if not map_path or not output_path or output_path == "-":
+        return
+    target = _map_target(map_path)
+    output = _map_target(output_path)
+    if target != output:
+        try:
+            aliases = target.samefile(output)
+        except FileNotFoundError:
+            # A missing file can still name the same destination through an aliased parent.
+            aliases = target.name == output.name and target.parent.samefile(output.parent)
+        if not aliases:
+            return
+    raise click.ClickException("--map and --output must refer to different files")
 
 
 def _map_target(name: str) -> Path:
