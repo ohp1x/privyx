@@ -203,9 +203,12 @@ class Sessions:
         write_error: str | None = None
         published = False
         try:
+            # Resolve the parent before mkstemp normalizes the path: a symlink
+            # followed by ".." can lead to a different directory.
+            parent = os.path.realpath(output.parent, strict=True)
             # Stage owner-only beside the destination. Close both the ZIP and
             # the file descriptor before publishing a complete archive.
-            fd, name = tempfile.mkstemp(dir=output.parent, prefix=".privyx-")
+            fd, name = tempfile.mkstemp(dir=parent, prefix=".privyx-")
             temporary = Path(name)
             try:
                 with (

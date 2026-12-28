@@ -459,6 +459,103 @@ def test_forensic_export_failure_is_retryable(
     _assert_evidence_unchanged(evidence)
 
 
+@pytest.mark.skipif(os.name != "posix", reason="POSIX symlink and parent traversal semantics")
+@pytest.mark.parametrize("other_parent", [False, True], ids=["absent", "present"])
+def test_forensic_export_stages_in_resolved_parent(
+    forensic_case: tuple[list[str], Path, dict[Path, bytes]],
+    monkeypatch: pytest.MonkeyPatch,
+    other_parent: bool,
+) -> None:
+    args, out, evidence = forensic_case
+    root = out.parent.parent
+    actual = root / "actual"
+    sub = actual / "sub"
+    sub.mkdir(parents=True)
+    destination = actual / "exports"
+    destination.mkdir()
+    alias = root / "alias"
+    alias.symlink_to(sub, target_is_directory=True)
+    requested = alias / ".." / "exports" / out.name
+    written = destination / out.name
+    if not other_parent:
+        out.parent.rmdir()
+
+    mkstemp = tempfile.mkstemp
+    staged: list[Path] = []
+
+    def capture(*args, **kwargs):
+        fd, name = mkstemp(*args, **kwargs)
+        if Path(name).name.startswith(".privyx-"):
+            staged.append(Path(name).parent.resolve())
+        return fd, name
+
+    with monkeypatch.context() as patch:
+        patch.setattr(tempfile, "mkstemp", capture)
+        result = CliRunner().invoke(cli, [*args[:-1], str(requested)])
+    assert result.exit_code == 0, result.output
+    assert f"Wrote {requested}" in result.stdout
+    assert staged == [destination.resolve()]
+    assert written.samefile(requested)
+    _assert_complete_forensic_zip(written)
+    assert list(destination.iterdir()) == [written]
+    assert not out.exists()
+    if other_parent:
+        assert list(out.parent.iterdir()) == []
+    else:
+        assert not out.parent.exists()
+
+    before = written.read_bytes()
+    repeated = CliRunner().invoke(cli, [*args[:-1], str(requested)])
+    assert repeated.exit_code == 1
+    assert "cannot write" in repeated.stderr
+    assert written.read_bytes() == before
+    assert list(destination.iterdir()) == [written]
+    _assert_evidence_unchanged(evidence)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX symlink semantics")
+@pytest.mark.parametrize("dangling", [False, True], ids=["existing", "dangling"])
+def test_forensic_export_does_not_follow_output_symlink(
+    forensic_case: tuple[list[str], Path, dict[Path, bytes]], dangling: bool
+) -> None:
+    args, out, evidence = forensic_case
+    target = out.parent.parent / "target.zip"
+    previous = b"another export"
+    if not dangling:
+        target.write_bytes(previous)
+    out.symlink_to(target)
+
+    result = CliRunner().invoke(cli, args)
+    assert result.exit_code == 1
+    assert "cannot write" in result.stderr
+    assert out.is_symlink() and out.readlink() == target
+    if dangling:
+        assert not target.exists()
+    else:
+        assert target.read_bytes() == previous
+    assert list(out.parent.iterdir()) == [out]
+    _assert_evidence_unchanged(evidence)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX symlink and parent traversal semantics")
+@pytest.mark.parametrize("loop", [False, True], ids=["missing", "symlink-loop"])
+def test_forensic_export_rejects_invalid_parent(
+    forensic_case: tuple[list[str], Path, dict[Path, bytes]], loop: bool
+) -> None:
+    args, out, evidence = forensic_case
+    invalid = out.parent.parent / "invalid"
+    if loop:
+        invalid.symlink_to(invalid.name, target_is_directory=True)
+    # Lexically normalizing this path would hide the invalid intermediate parent.
+    requested = invalid / ".." / out.parent.name / out.name
+    result = CliRunner().invoke(cli, [*args[:-1], str(requested)])
+    assert result.exit_code == 1
+    assert "cannot write" in result.stderr
+    assert "Traceback" not in result.output
+    assert list(out.parent.iterdir()) == []
+    _assert_evidence_unchanged(evidence)
+
+
 @pytest.mark.parametrize("concurrent", [False, True], ids=["existing", "concurrent"])
 def test_forensic_export_does_not_replace_evidence(
     forensic_case: tuple[list[str], Path, dict[Path, bytes]],
