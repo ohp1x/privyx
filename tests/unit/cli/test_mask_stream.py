@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import asyncio
 import io
+import json
 import signal
+import sqlite3
 import subprocess
 import sys
 import time
+from contextlib import closing
 from pathlib import Path
 
 import pytest
@@ -32,11 +35,13 @@ def config(tmp_path: Path) -> Path:
     return path
 
 
-def test_masks_and_restores_lines_byte_for_byte(config: Path) -> None:
+@pytest.mark.parametrize("fmt", [None, "auto", "text"], ids=["default", "auto", "text"])
+def test_masks_and_restores_lines_byte_for_byte(config: Path, fmt: str | None) -> None:
     runner = CliRunner()
+    options = [] if fmt is None else ["--format", fmt]
     source = f"a {EMAIL}\r\nno value \xff\nb {EMAIL}".encode("latin-1")
     masked = runner.invoke(
-        cli, ["-c", str(config), "mask", "--stream", "--session", "s1"], input=source
+        cli, ["-c", str(config), "mask", "--stream", "--session", "s1", *options], input=source
     )
     assert masked.exit_code == 0, masked.output
     assert masked.stderr == "session: s1\n"
@@ -47,10 +52,104 @@ def test_masks_and_restores_lines_byte_for_byte(config: Path) -> None:
     assert masked.stdout_bytes.decode() == f"a {token}\r\nno value \ufffd\nb {token}"
 
     restored = runner.invoke(
-        cli, ["-c", str(config), "unmask", "--stream", "--session", "s1"], input=masked.stdout_bytes
+        cli,
+        ["-c", str(config), "unmask", "--stream", "--session", "s1", *options],
+        input=masked.stdout_bytes,
     )
     assert restored.exit_code == 0, restored.output
     assert restored.stdout_bytes.decode() == f"a {EMAIL}\r\nno value \ufffd\nb {EMAIL}"
+
+
+def _stored_sessions(config: Path) -> list[tuple[str, str, float]]:
+    # Include the complete saved mapping and its timestamp, not just the session count.
+    with closing(sqlite3.connect(config.parent / "privyx.db")) as db:
+        return db.execute(
+            "SELECT session_id, payload, updated_at FROM sessions ORDER BY session_id"
+        ).fetchall()
+
+
+@pytest.mark.parametrize("command", ["mask", "unmask"])
+@pytest.mark.parametrize("fmt", ["json", "jsonl"])
+@pytest.mark.parametrize("session", ["existing", "new"])
+@pytest.mark.parametrize("malformed", [False, True])
+def test_structured_stream_formats_are_usage_errors_without_changing_sessions(
+    config: Path, command: str, fmt: str, session: str, malformed: bool
+) -> None:
+    runner = CliRunner()
+    seed = runner.invoke(
+        cli, ["-c", str(config), "mask", "--stream", "--session", "existing"], input=EMAIL + "\n"
+    )
+    assert seed.exit_code == 0, seed.output
+    before = _stored_sessions(config)
+    assert len(before) == 1
+
+    if command == "mask":
+        value = "bob@example.net"
+        source = (
+            f"not json {value}\n"
+            if malformed
+            else json.dumps({"email": value, "card": 4111111111111111}) + "\n"
+        )
+    else:
+        token = seed.stdout.strip()
+        source = f"not json {token}\n" if malformed else json.dumps({"email": token}) + "\n"
+    result = runner.invoke(
+        cli,
+        ["-c", str(config), command, "--stream", "--format", fmt, "--session", session],
+        input=source,
+    )
+    assert result.exit_code == 2, result.output
+    assert result.stdout == ""
+    assert f"--format {fmt}" in result.stderr and "plain text" in result.stderr
+    assert _stored_sessions(config) == before
+
+
+@pytest.mark.parametrize("command", ["mask", "unmask"])
+def test_structured_stream_format_is_refused_before_session_setup(
+    config: Path, command: str
+) -> None:
+    result = CliRunner().invoke(
+        cli, ["-c", str(config), command, "--stream", "-f", "jsonl"], input="{}\n"
+    )
+    assert result.exit_code == 2, result.output
+    assert result.stdout == "" and "--format jsonl" in result.stderr
+    assert not (config.parent / "privyx.db").exists()
+
+
+@pytest.mark.parametrize("command", ["mask", "unmask"])
+def test_help_documents_stream_format_restriction(command: str) -> None:
+    result = CliRunner().invoke(cli, [command, "--help"])
+    assert result.exit_code == 0
+    assert "--stream accepts auto or text only." in " ".join(result.stdout.split())
+
+
+@pytest.mark.parametrize("fmt", ["json", "jsonl"])
+def test_structured_formats_still_work_without_stream(config: Path, fmt: str) -> None:
+    runner = CliRunner()
+    args = ["--format", fmt, "--stdin", "--session", "s1"]
+    records = [{"email": EMAIL, "count": 3}]
+    if fmt == "jsonl":
+        records.append({"email": "bob@example.net", "count": 4})
+    source = "\n".join(json.dumps(row) for row in records) + "\n"
+
+    def parse(text: str) -> list[dict[str, object]]:
+        return (
+            [json.loads(line) for line in text.splitlines()]
+            if fmt == "jsonl"
+            else [json.loads(text)]
+        )
+
+    masked = runner.invoke(cli, ["-c", str(config), "mask", *args], input=source)
+    assert masked.exit_code == 0, masked.output
+    assert parse(masked.stdout) == [
+        {"email": f"<PRIVYX_EMAIL_{i}>", "count": row["count"]} for i, row in enumerate(records, 1)
+    ]
+    restored = runner.invoke(cli, ["-c", str(config), "unmask", *args], input=masked.stdout)
+    assert restored.exit_code == 0, restored.output
+    assert parse(restored.stdout) == records
+    for command in ("mask", "unmask"):
+        invalid = runner.invoke(cli, ["-c", str(config), command, *args], input="not json\n")
+        assert invalid.exit_code == 1 and "Error:" in invalid.stderr
 
 
 def test_restore_needs_a_session(config: Path) -> None:
