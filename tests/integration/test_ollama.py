@@ -26,7 +26,9 @@ from privyx.vaults import MemoryVault
 EMAIL = "alice@example.com"
 
 
-def _upstream(capture: list[httpx.Request]) -> httpx.AsyncClient:
+def _upstream(
+    capture: list[httpx.Request], content_type: str = "application/x-ndjson"
+) -> httpx.AsyncClient:
     def handler(request: httpx.Request) -> httpx.Response:
         capture.append(request)
         body = json.loads(request.content)
@@ -55,7 +57,7 @@ def _upstream(capture: list[httpx.Request]) -> httpx.AsyncClient:
         lines.append({"model": "llama3.2", **end, "done": True, "eval_count": 3})
         content = "".join(json.dumps(line) + "\n" for line in lines).encode()
         return httpx.Response(
-            200, headers={"content-type": "application/x-ndjson"}, content=content
+            200, headers={"content-type": content_type}, content=content
         )
 
     return httpx.AsyncClient(transport=httpx.MockTransport(handler))
@@ -70,9 +72,15 @@ def _engine() -> PrivacyEngine:
     )
 
 
-async def _send(path: str, body: dict[str, Any]) -> tuple[Any, str, httpx.Request]:
+async def _send(
+    path: str, body: dict[str, Any], content_type: str = "application/x-ndjson"
+) -> tuple[Any, str, httpx.Request]:
     capture: list[httpx.Request] = []
-    proxy = Pipeline(_engine(), origin="http://ollama.test:11434", client=_upstream(capture))
+    proxy = Pipeline(
+        _engine(),
+        origin="http://ollama.test:11434",
+        client=_upstream(capture, content_type),
+    )
     response = await proxy.handle(
         Exchange(
             method="POST",
@@ -123,6 +131,23 @@ async def test_generate_stream_is_restored() -> None:
 
     lines = [json.loads(line) for line in body.splitlines()]
     assert "".join(line["response"] for line in lines) == f"mail {EMAIL}"
+
+
+@pytest.mark.parametrize(
+    "content_type", ["APPLICATION/X-NDJSON; Charset=UTF-8", "Application/X-NdJson"]
+)
+async def test_mixed_case_ndjson_content_type_is_classified_and_restored(
+    content_type: str,
+) -> None:
+    response, body, sent = await _send(
+        "api/generate", {"model": "llama3.2", "prompt": f"mail {EMAIL}"}, content_type
+    )
+
+    assert response.media_type == "application/x-ndjson"
+    assert EMAIL not in sent.content.decode()
+    assert "<PRIVYX_" not in body
+    lines = [json.loads(line) for line in body.splitlines()]
+    assert "".join(line["response"] for line in lines) == "mail alice@example.com"
 
 
 async def test_embed_input_is_masked() -> None:
