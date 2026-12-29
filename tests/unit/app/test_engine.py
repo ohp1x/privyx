@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import json
+import multiprocessing
 import os
 import threading
+import time
 from contextvars import ContextVar, Token
 from pathlib import Path
 from typing import Any
@@ -13,9 +16,13 @@ import aiosqlite
 import anyio
 import pytest
 import yaml
+from click.testing import CliRunner
 
 import privyx.app._build as build
 from privyx import Privyx
+from privyx.cli.main import cli
+from privyx.core import Session, VaultError
+from privyx.engine import PrivacyEngine
 from privyx.policies import DefaultPolicy
 from privyx.vaults import MemoryVault
 from privyx.vaults._sqlite import SQLiteVault
@@ -28,6 +35,36 @@ def _app(tmp_path: Path, vault: dict[str, Any] | None = None) -> Privyx:
     vault = vault or {"type": "sqlite", "dsn": f"sqlite+aiosqlite:///{tmp_path / 'v.db'}"}
     path.write_text(yaml.safe_dump({"vault": vault}), encoding="utf-8")
     return Privyx(config=path)
+
+
+def _cli_mask_worker(
+    config: str, value: str, release: Any, events: Any, results: Any
+) -> None:
+    """Run one CLI mask while exposing its session lock and first transform."""
+    original_lock = SQLiteVault.lock
+    original_transform = PrivacyEngine.transform
+    transformed = False
+
+    def tracking_lock(self: SQLiteVault, session_id: str, *args: Any, **kwargs: Any) -> Any:
+        events.put(("lock", os.getpid()))
+        return original_lock(self, session_id, *args, **kwargs)
+
+    async def gated_transform(self: PrivacyEngine, *args: Any, **kwargs: Any) -> Any:
+        nonlocal transformed
+        if not transformed and kwargs.get("session") is not None:
+            transformed = True
+            events.put(("transform", os.getpid()))
+            await asyncio.to_thread(release.wait)
+        return await original_transform(self, *args, **kwargs)
+
+    setattr(SQLiteVault, "lock", tracking_lock)  # noqa: B010
+    setattr(PrivacyEngine, "transform", gated_transform)  # noqa: B010
+    result = CliRunner().invoke(
+        cli,
+        ["-c", config, "mask", "--session", "shared", "--stdin"],
+        input=f"mail {value}",
+    )
+    results.put((value, result.exit_code, result.stdout, result.stderr))
 
 
 @pytest.fixture
@@ -113,6 +150,196 @@ async def test_forty_parallel_masks_all_succeed(tmp_path: Path, kind: str) -> No
     results = await asyncio.gather(*(one(i) for i in range(40)), return_exceptions=True)
 
     assert [r for r in results if isinstance(r, BaseException)] == []
+
+
+@pytest.mark.parametrize("secret", ["", "k" * 64], ids=["empty-anchor", "fixed-anchor"])
+async def test_shared_session_batch_masks_keep_all_api_mappings(
+    tmp_path: Path, secret: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = _app(tmp_path, {"type": "sqlite", "dsn": f"sqlite+aiosqlite:///{tmp_path / 'v.db'}"})
+    if secret:
+        config_path = tmp_path / "config.yaml"
+        config_path.write_text(
+            yaml.safe_dump(
+                {
+                    "vault": {"type": "sqlite", "dsn": f"sqlite+aiosqlite:///{tmp_path / 'v.db'}"},
+                    "anchor": {"secret": secret},
+                }
+            ),
+            encoding="utf-8",
+        )
+        config = Privyx(config=config_path)
+    await config.masking.mask("mail seed@example.net", session_id="shared")
+    async with config.engine() as engine:
+        original_transform = PrivacyEngine.transform
+        original_get = engine.vault.get
+        first_transform = asyncio.Event()
+        second_lock = asyncio.Event()
+        release_first = asyncio.Event()
+        reads = 0
+        lock_calls = 0
+        paused = False
+
+        async def blocking_get(session_id: str) -> Session | None:
+            nonlocal reads
+            if session_id == "shared":
+                reads += 1
+            return await original_get(session_id)
+
+        original_lock = engine.vault.lock
+
+        def tracking_lock(session_id: str) -> Any:
+            nonlocal lock_calls
+            lock_calls += 1
+            if lock_calls == 2:
+                second_lock.set()
+            return original_lock(session_id)
+
+        async def gated_transform(self: PrivacyEngine, *args: Any, **kwargs: Any) -> Any:
+            nonlocal paused
+            if not paused and kwargs.get("session") is not None:
+                paused = True
+                first_transform.set()
+                await release_first.wait()
+            return await original_transform(self, *args, **kwargs)
+
+        monkeypatch.setattr(engine.vault, "get", blocking_get)
+        monkeypatch.setattr(engine.vault, "lock", tracking_lock)
+        monkeypatch.setattr(PrivacyEngine, "transform", gated_transform)
+        first_task = asyncio.create_task(
+            config.masking.mask("mail ana@example.com", session_id="shared")
+        )
+        await first_transform.wait()
+        second_task = asyncio.create_task(
+            config.masking.mask("mail bob@example.org", session_id="shared")
+        )
+        await asyncio.wait_for(second_lock.wait(), 1)
+        assert reads == 1
+        release_first.set()
+        first, second = await asyncio.gather(first_task, second_task)
+
+    restored = await asyncio.gather(
+        config.masking.unmask(first.text, session_id="shared"),
+        config.masking.unmask(second.text, session_id="shared"),
+    )
+    assert restored == ["mail ana@example.com", "mail bob@example.org"]
+    async with config.engine() as engine:
+        stored = await engine.vault.get("shared")
+    assert stored is not None and len(stored.mapping) == 3
+
+
+@pytest.mark.parametrize("secret", ["", "k" * 64], ids=["empty-anchor", "fixed-anchor"])
+def test_shared_session_batch_masks_keep_all_cli_mappings(tmp_path: Path, secret: str) -> None:
+    config_path = tmp_path / "config.yaml"
+    config_path.write_text(
+        yaml.safe_dump(
+            {
+                "vault": {"type": "sqlite", "dsn": f"sqlite+aiosqlite:///{tmp_path / 'v.db'}"},
+                "anchor": {"secret": secret},
+            }
+        ),
+        encoding="utf-8",
+    )
+    config = Privyx(config=config_path)
+    asyncio.run(config.masking.mask("mail seed@example.net", session_id="shared"))
+    context = multiprocessing.get_context("spawn")
+    release = context.Event()
+    events = context.Queue()
+    results = context.Queue()
+    workers = [
+        context.Process(
+            target=_cli_mask_worker,
+            args=(str(tmp_path / "config.yaml"), value, release, events, results),
+        )
+        for value in ("ana@example.com", "bob@example.org")
+    ]
+    rows: list[tuple[str, int, str, str]] = []
+    try:
+        for worker in workers:
+            worker.start()
+        seen: list[tuple[str, int]] = []
+        deadline = time.monotonic() + 10
+        while not any(kind == "transform" for kind, _ in seen):
+            seen.append(events.get(timeout=max(0.1, deadline - time.monotonic())))
+        while (
+            sum(kind == "lock" for kind, _ in seen) < 2
+            and sum(kind == "transform" for kind, _ in seen) < 2
+        ):
+            seen.append(events.get(timeout=max(0.1, deadline - time.monotonic())))
+        assert sum(kind == "lock" for kind, _ in seen) >= 2, seen
+        assert sum(kind == "transform" for kind, _ in seen) == 1, seen
+        release.set()
+        for worker in workers:
+            worker.join(timeout=30)
+            assert worker.exitcode == 0
+        rows = [results.get(timeout=2) for _ in workers]
+    finally:
+        release.set()
+        for worker in workers:
+            if worker.is_alive():
+                worker.kill()
+                worker.join(timeout=5)
+            worker.close()
+        results.close()
+
+    assert all(exit_code == 0 for _, exit_code, _, _ in rows)
+    assert all("session: shared" in stderr for _, _, _, stderr in rows)
+    outputs = [stdout for _, _, stdout, _ in rows]
+    assert all("@example." not in output for output in outputs)
+    for value, _, output, _ in rows:
+        # Restore each token through the CLI, proving both mappings survived.
+        restored = CliRunner().invoke(
+            cli,
+            ["-c", str(tmp_path / "config.yaml"), "unmask", "--session", "shared", "--stdin"],
+            input=output,
+        )
+        assert restored.exit_code == 0
+        assert restored.stdout == f"mail {value}\n"
+
+
+async def test_shared_session_batch_preserves_caller_owned_session(tmp_path: Path) -> None:
+    app = _app(tmp_path)
+    owned = Session(session_id="owned")
+    masked = await app.masking.mask(
+        "mail ana@example.com", session=owned, session_id="different"
+    )
+    assert masked.session is owned
+    assert owned.mapping
+    async with app.engine() as engine:
+        assert await engine.vault.get("different") is None
+
+
+async def test_shared_session_batch_keeps_generated_session_persistent(tmp_path: Path) -> None:
+    app = _app(tmp_path)
+    masked = await app.masking.mask("mail ana@example.com")
+    assert await app.masking.unmask(masked.text, session_id=masked.session.session_id) == (
+        "mail ana@example.com"
+    )
+
+
+async def test_shared_session_batch_jsonl_prevalidation_does_not_create_session(
+    tmp_path: Path,
+) -> None:
+    app = _app(tmp_path)
+    with pytest.raises(json.JSONDecodeError):
+        await app.masking.mask(
+            '{"email":"ana@example.com"}\n{"broken"', fmt="jsonl", session_id="shared"
+        )
+    async with app.engine() as engine:
+        assert await engine.vault.get("shared") is None
+
+
+async def test_shared_session_batch_propagates_save_failure_without_result(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app = _app(tmp_path)
+    async with app.engine() as engine:
+        async def fail(*args: Any, **kwargs: Any) -> None:
+            raise VaultError("save failed")
+
+        monkeypatch.setattr(engine.vault, "save", fail)
+        with pytest.raises(VaultError, match="save failed"):
+            await app.masking.mask("mail ana@example.com", session_id="shared")
 
 
 async def test_a_failed_build_leaves_nothing_behind(
