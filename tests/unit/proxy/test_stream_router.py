@@ -9,7 +9,13 @@ import pytest
 
 from privyx.dialects import AnthropicDialect, Dialect, OpenAIDialect, ResponsesDialect
 from privyx.operators import FPEOperator, PseudonymOperator
-from privyx.streaming import SSEStreamAdapter, StreamRouter, select_processor_factory
+from privyx.streaming import (
+    FrameAccounting,
+    SSEStreamAdapter,
+    StreamRouter,
+    frame_restorations,
+    select_processor_factory,
+)
 from privyx.streaming.deanonymizer import StreamingDeanonymizer, TokenStreamProcessor
 from privyx.streaming.sse import SSEDecoder, SSEEvent
 from privyx.token.codec import FormatCodec
@@ -850,6 +856,8 @@ def test_responses_split_text_done_and_completed_restored() -> None:
     out = _run(router, body)
 
     assert TOKEN not in out
+    frames = [frame for frame in out.split("\n\n") if frame]
+    assert all("PRIVYX" not in frame and "EMAIL_1" not in frame for frame in frames)
     events = _events(out)
     types = [ev["type"] for ev in events]
     assert types[-1] == "response.completed"
@@ -900,6 +908,8 @@ def test_responses_function_call_arguments_buffered_until_done() -> None:
     out = _run(router, body)
 
     assert TOKEN not in out
+    frames = [frame for frame in out.split("\n\n") if frame]
+    assert all("PRIVYX" not in frame and "EMAIL_1" not in frame for frame in frames)
     events = _events(out)
     deltas = [ev for ev in events if ev["type"] == "response.function_call_arguments.delta"]
     assert len(deltas) == 1 and json.loads(deltas[0]["delta"])["to"] == ORIG
@@ -907,6 +917,206 @@ def test_responses_function_call_arguments_buffered_until_done() -> None:
         "response.function_call_arguments.done"
     )
     assert json.loads(events[-1]["item"]["arguments"])["to"] == ORIG
+
+
+@pytest.mark.parametrize("split", range(1, len(TOKEN)))
+def test_responses_shell_output_deltas_keep_stdout_and_stderr_processors(
+    split: int,
+) -> None:
+    """Shell output fields keep independent processors across arbitrary splits."""
+    router = _router(_responses(), {TOKEN: ORIG})
+    ids = {"item_id": "shell_1", "output_index": 0, "command_index": 0}
+    stdout = f"stdout {TOKEN} after"
+    stderr = f"stderr {TOKEN} after"
+
+    def delta(stdout_part: str = "", stderr_part: str = "") -> str:
+        value = {"stdout": stdout_part, "stderr": stderr_part}
+        return _rs({"type": "response.shell_call_output_content.delta", "delta": value, **ids})
+
+    output = [{"stdout": stdout, "stderr": stderr, "outcome": {"type": "exit", "exit_code": 0}}]
+    body = "".join(
+        [
+            delta(stdout[:split], stderr[:split]),
+            delta(stdout[split:], stderr[split:]),
+            _rs({
+                "type": "response.shell_call_output_content.done",
+                "output": output,
+                **ids,
+            }),
+            _rs({
+                "type": "response.completed",
+                "response": {
+                    "id": "resp_1",
+                    "output": [{"type": "shell_call_output", **ids, "output": output}],
+                },
+            }),
+        ]
+    )
+
+    out = _run(router, body)
+
+    assert TOKEN not in out
+    assert all(
+        "PRIVYX" not in frame and "EMAIL_1" not in frame
+        for frame in out.split("\n\n")
+        if frame
+    )
+    events = _events(out)
+    deltas = [
+        event["delta"]
+        for event in events
+        if event["type"] == "response.shell_call_output_content.delta"
+    ]
+    assert "".join(delta.get("stdout", "") for delta in deltas) == f"stdout {ORIG} after"
+    assert "".join(delta.get("stderr", "") for delta in deltas) == f"stderr {ORIG} after"
+    done = next(
+        event for event in events if event["type"] == "response.shell_call_output_content.done"
+    )
+    assert done["output"] == [{
+        "stdout": stdout.replace(TOKEN, ORIG),
+        "stderr": stderr.replace(TOKEN, ORIG),
+        "outcome": {"type": "exit", "exit_code": 0},
+    }]
+    assert events[-1]["type"] == "response.completed"
+
+
+def test_responses_shell_output_preserves_empty_and_unknown_delta_fields() -> None:
+    router = _router(_responses(), {TOKEN: ORIG})
+    ids = {"item_id": "shell_2", "output_index": 1, "command_index": 3}
+    body = "".join(
+        [
+            _rs({
+                "type": "response.shell_call_output_content.delta",
+                "delta": {"stdout": "", "stderr": "", "custom": "empty"},
+                "sequence_number": 9,
+                **ids,
+            }),
+            _rs({
+                "type": "response.shell_call_output_content.delta",
+                "delta": {"stdout": "plain", "stderr": "", "custom": "untouched"},
+                "sequence_number": 10,
+                **ids,
+            }),
+            _rs({
+                "type": "response.shell_call_output_content.done",
+                "output": [{"stdout": "plain", "stderr": "", "outcome": {"type": "timeout"}}],
+                "sequence_number": 11,
+                **ids,
+            }),
+        ]
+    )
+
+    raw = _run(router, body)
+    events = _events(raw)
+
+    empty = next(
+        event for event in events if event.get("sequence_number") == 9
+    )
+    assert empty["delta"] == {"stdout": "", "stderr": "", "custom": "empty"}
+    delta = next(
+        event for event in events if event["type"] == "response.shell_call_output_content.delta"
+        and event.get("sequence_number") == 10
+    )
+    assert delta["sequence_number"] == 10
+    assert delta["delta"] == {"stdout": "plain", "stderr": "", "custom": "untouched"}
+    assert events[-1]["type"] == "response.shell_call_output_content.done"
+
+
+def test_responses_shell_output_processors_are_isolated_by_command_and_field() -> None:
+    router = _router(_responses(), {TOKEN: ORIG})
+    first = {"item_id": "shell_a", "output_index": 0, "command_index": 0}
+    second = {"item_id": "shell_b", "output_index": 0, "command_index": 1}
+
+    def delta(ids: dict[str, Any], stdout: str, stderr: str) -> str:
+        return _rs({
+            "type": "response.shell_call_output_content.delta",
+            "delta": {"stdout": stdout, "stderr": stderr},
+            **ids,
+        })
+
+    def done(ids: dict[str, Any], stdout: str, stderr: str) -> str:
+        return _rs({
+            "type": "response.shell_call_output_content.done",
+            "output": [{
+                "stdout": stdout,
+                "stderr": stderr,
+                "outcome": {"type": "exit", "exit_code": 0},
+            }],
+            **ids,
+        })
+
+    body = "".join(
+        [
+            delta(first, f"A {TOKEN[:8]}", f"Aerr {TOKEN[:8]}"),
+            delta(second, f"B {TOKEN[:8]}", f"Berr {TOKEN[:8]}"),
+            delta(first, f"{TOKEN[8:]} out", f"{TOKEN[8:]} err"),
+            done(first, f"A {TOKEN} out", f"Aerr {TOKEN} err"),
+            delta(second, f"{TOKEN[8:]} out", f"{TOKEN[8:]} err"),
+            done(second, f"B {TOKEN} out", f"Berr {TOKEN} err"),
+            _rs({"type": "response.completed", "response": {"id": "resp_2", "output": []}}),
+        ]
+    )
+
+    raw = _run(router, body)
+    events = _events(raw)
+
+    assert TOKEN not in json.dumps(events)
+    assert all(
+        "PRIVYX" not in frame and "EMAIL_1" not in frame
+        for frame in raw.split("\n\n")
+        if frame
+    )
+    deltas = [
+        event for event in events if event["type"] == "response.shell_call_output_content.delta"
+    ]
+    assert any(event.get("output_index") == 0 for event in deltas)
+    assert [event["type"] for event in events].count("response.shell_call_output_content.done") == 2
+    assert events[-1]["type"] == "response.completed"
+
+
+def test_responses_shell_output_counts_each_token_once_per_delta_frame() -> None:
+    accounting = FrameAccounting()
+    codec = FormatCodec.default()
+    mapping = {TOKEN: ORIG}
+    router = _stream(
+        _responses(),
+        codec,
+        mapping.get,
+        lambda: TokenStreamProcessor(codec, mapping.get, on_restore=accounting.record),
+    )
+    body = _rs({
+        "type": "response.shell_call_output_content.delta",
+        "delta": {"stdout": TOKEN, "stderr": ""},
+        "item_id": "shell_3",
+        "output_index": 0,
+        "command_index": 0,
+    })
+
+    frames = accounting.build(lambda: router.feed(body))
+
+    assert len(frames) == 1
+    assert frame_restorations(frames[0]) == 1
+    assert ORIG in frames[0] and TOKEN not in frames[0]
+
+
+def test_responses_shell_output_flush_keeps_extension_fields_restored() -> None:
+    router = _router(_responses(), {TOKEN: ORIG})
+    ids = {"item_id": "shell_4", "output_index": 0, "command_index": 0}
+    body = "".join(
+        [
+            _rs({
+                "type": "response.shell_call_output_content.delta",
+                "delta": {"stdout": "<PRIVYX_", "stderr": "", "custom": TOKEN},
+                **ids,
+            }),
+            _rs({"type": "response.completed", "response": {"id": "resp_4", "output": []}}),
+        ]
+    )
+
+    out = _run(router, body)
+
+    assert TOKEN not in out
+    assert ORIG in out
 
 
 # --------------------------------------------------------------------------
