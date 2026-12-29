@@ -48,7 +48,9 @@ def _engine() -> PrivacyEngine:
     )
 
 
-def _upstream(seen: list[bytes] | None = None) -> httpx.AsyncClient:
+def _upstream(
+    seen: list[bytes] | None = None, stream_content_type: str = "text/event-stream"
+) -> httpx.AsyncClient:
     def handler(request: httpx.Request) -> httpx.Response:
         if seen is not None:
             seen.append(request.content)
@@ -70,7 +72,7 @@ def _upstream(seen: list[bytes] | None = None) -> httpx.AsyncClient:
                     "data: [DONE]\n\n"
                 )
                 return httpx.Response(
-                    200, headers={"content-type": "text/event-stream"}, content=frames.encode()
+                    200, headers={"content-type": stream_content_type}, content=frames.encode()
                 )
             return httpx.Response(
                 200,
@@ -129,9 +131,11 @@ def _responses_reply(body: dict[str, Any]) -> httpx.Response:
     )
 
 
-def _app(seen: list[bytes] | None = None) -> Any:
+def _app(seen: list[bytes] | None = None, stream_content_type: str = "text/event-stream") -> Any:
     engine = _engine()
-    proxy = Pipeline(engine, origin="https://up.test", client=_upstream(seen))
+    proxy = Pipeline(
+        engine, origin="https://up.test", client=_upstream(seen, stream_content_type)
+    )
     return create_app(proxy)
 
 
@@ -166,6 +170,26 @@ async def test_chat_paths_without_v1_are_masked() -> None:
     for _, body in seen:
         assert EMAIL.encode() not in body
         assert b"PRIVYX_EMAIL" in body
+
+
+@pytest.mark.parametrize(
+    "content_type",
+    ["TEXT/EVENT-STREAM; Charset=UTF-8", "text/Event-Stream; charset=UTF-8"],
+)
+async def test_mixed_case_sse_content_type_is_classified_and_restored(content_type: str) -> None:
+    """Valid case variants still stream through the transparent ASGI app."""
+    seen: list[bytes] = []
+    async with _client(_app(seen, content_type)) as client:
+        response = await client.post(
+            "/v1/chat/completions",
+            json={"stream": True, "messages": [{"role": "user", "content": f"mail {EMAIL}"}]},
+        )
+
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/event-stream")
+    assert EMAIL in response.text
+    assert "<PRIVYX_" not in response.text
+    assert EMAIL.encode() not in seen[0]
 
 
 async def _metrics(buf: io.StringIO | None = None) -> tuple[AuditLogger, Metrics]:

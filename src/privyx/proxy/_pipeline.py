@@ -844,15 +844,21 @@ class Pipeline:
         dialect, sid = exchange.dialect, exchange.session_id
         assert sid is not None
         content_type = response.headers.get("content-type", "")
+        classified_content_type = content_type.lower()
         if self._forward:
-            content_type = content_type.lower()
+            # Forward egress has historically normalized its local copy.
+            content_type = classified_content_type
         headers = filter_response_headers(response.headers)
         headers["x-privyx-session"] = sid
 
         # Restored as it streams: SSE, and the JSON lines of a format that streams them.
         line_type = dialect.line_stream if dialect is not None else None
-        lines = line_type if line_type is not None and line_type in content_type else None
-        is_stream = (_SSE in content_type or lines is not None) and (
+        lines = (
+            line_type
+            if line_type is not None and line_type in classified_content_type
+            else None
+        )
+        is_stream = (_SSE in classified_content_type or lines is not None) and (
             exchange.method.upper() != "HEAD"
         )
         tracing.annotate(exchange.span, **{"privyx.stream": is_stream})
@@ -904,7 +910,7 @@ class Pipeline:
                 exchange, response, exchange.session.mapping, lines=lines, json_text=json_text
             )
             return self._streaming(exchange, response, headers, lines or _SSE, restoring)
-        if dialect is not None and _JSON in content_type:
+        if dialect is not None and _JSON in classified_content_type:
             return await self._batch_reply(exchange, response, headers, content_type, json_text)
         # Nothing to restore: forwarded as it arrives.  Read whole first, like a
         # restored one, a download of any size sat in memory and reached the

@@ -131,7 +131,11 @@ def _client(
     ), gateway
 
 
-def _stream_client(engine: PrivacyEngine, audit: AuditLogger) -> tuple[httpx.AsyncClient, Any]:
+def _stream_client(
+    engine: PrivacyEngine,
+    audit: AuditLogger,
+    content_type: str = "text/event-stream",
+) -> tuple[httpx.AsyncClient, Any]:
     def handler(request: httpx.Request) -> httpx.Response:
         seen.append(request)
         body = json.loads(request.content)
@@ -149,7 +153,7 @@ def _stream_client(engine: PrivacyEngine, audit: AuditLogger) -> tuple[httpx.Asy
             + 'event: message_stop\ndata: {"type":"message_stop"}\n\n'
         )
         return httpx.Response(
-            200, headers={"content-type": "text/event-stream"}, content=frames.encode()
+            200, headers={"content-type": content_type}, content=frames.encode()
         )
 
     provider = GenericProvider(base_url=UPSTREAM, headers={"x-api-key": "sk-test"})
@@ -207,6 +211,30 @@ async def test_messages_route_masks_and_restores() -> None:
     sent = json.loads(seen[-1].content)
     assert EMAIL not in sent["messages"][-1]["content"]
     assert str(seen[-1].url) == UPSTREAM
+
+
+@pytest.mark.parametrize(
+    "content_type",
+    ["TEXT/EVENT-STREAM; Charset=UTF-8", "text/Event-Stream; charset=UTF-8"],
+)
+async def test_gateway_mixed_case_sse_content_type_is_classified_and_restored(
+    content_type: str,
+) -> None:
+    """Gateway ASGI streaming restores valid case variants with parameters."""
+    seen.clear()
+    engine, audit = _audited_engine(io.StringIO())
+    client, _ = _stream_client(engine, audit, content_type)
+    async with client:
+        response = await client.post(
+            "/v1/messages",
+            json={"stream": True, "messages": [{"role": "user", "content": f"mail {EMAIL}"}]},
+        )
+
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/event-stream")
+    assert EMAIL in response.text
+    assert "<PRIVYX_" not in response.text
+    assert EMAIL not in json.loads(seen[-1].content)["messages"][-1]["content"]
 
 
 @pytest.mark.asyncio
