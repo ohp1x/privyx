@@ -119,6 +119,10 @@ class Masking:
             # while masking rather than hold all decoded records in memory.
             _validate_jsonl(source)
         async with self._app.engine() as engine:
+            if session is None and session_id is not None:
+                async with engine.session_scope(session_id) as held:
+                    text = await apply(source, fmt, paths, *_maskers(engine, held, persist=False))
+                return Masked(text, held)
             held = (
                 session if session is not None else await engine.get_or_create_session(session_id)
             )
